@@ -1,0 +1,102 @@
+name: CI and deploy
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: trip_jinx
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: trip_jinx
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U trip_jinx"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://trip_jinx:ci-only@localhost:5432/trip_jinx
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "11.25.0"
+      - run: uv sync --locked --group geography
+      - name: Lint and format
+        run: |
+          uv run --no-sync ruff check .
+          uv run --no-sync ruff format --check trip_jinx scripts migrations tests
+      - name: Test journal
+        run: uv run --no-sync pytest -q
+      - name: Check PostgreSQL migrations
+        run: |
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic check
+      - name: Build web app
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+  deploy:
+    needs: quality
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: trip-jinx-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "11.25.0"
+      - run: uv sync --locked --group geography
+      - name: Build web app
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - name: Assemble release
+        run: |
+          uv run --no-sync python -m scripts.prepare_geography
+          tar -czf "$RUNNER_TEMP/trip-jinx.tar.gz" \
+            .python-version pyproject.toml uv.lock alembic.ini migrations trip_jinx \
+            data/geography web/dist
+      - name: Deploy on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+          PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?Set the VPS_HOST repository secret}"
+          : "${VPS_KNOWN_HOSTS:?Set the VPS_KNOWN_HOSTS repository secret}"
+          : "${VPS_DEPLOY_KEY:?Set the VPS_DEPLOY_KEY repository secret}"
+          : "${PUBLIC_ORIGIN:?Set the PUBLIC_ORIGIN repository variable}"
+          eval "$(ssh-agent -s)" >/dev/null
+          trap 'ssh-agent -k >/dev/null' EXIT
+          printf '%s\n' "$VPS_DEPLOY_KEY" | ssh-add -
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            "trip_jinx@$VPS_HOST" "$GITHUB_SHA" < "$RUNNER_TEMP/trip-jinx.tar.gz"
+          curl --fail --silent --show-error --retry 4 "$PUBLIC_ORIGIN/api/health" \
+            | python3 -c 'import json, sys; result=json.load(sys.stdin); assert result == {"status":"ok","catalog":True}; print("Public health check passed")'
+          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PUBLIC_ORIGIN/api/journal")" = 401
