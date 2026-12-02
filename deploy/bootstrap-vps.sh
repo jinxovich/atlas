@@ -39,6 +39,7 @@ if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_database WHERE datname='
 fi
 
 uv="$root/.local/bin/uv"
+cd "$root"
 if [[ ! -x $uv ]]; then
     curl -fsSL https://astral.sh/uv/install.sh | runuser -u trip_jinx -- env UV_INSTALL_DIR="$root/.local/bin" UV_NO_MODIFY_PATH=1 sh
 fi
