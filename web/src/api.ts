@@ -1,0 +1,67 @@
+export type Kind = "country" | "region" | "city" | "airport";
+
+export interface Place {
+  id: string;
+  kind: Kind;
+  name: string;
+  name_local: string | null;
+  country_id: string | null;
+  region_id: string | null;
+  latitude: number;
+  longitude: number;
+  code: string | null;
+}
+
+export interface Visit {
+  id: string;
+  date: string | null;
+}
+
+export interface JournalEntry {
+  place: Place;
+  marked: boolean;
+  visits: Visit[];
+}
+
+export interface Journal {
+  entries: JournalEntry[];
+  visited_ids: string[];
+  counts: Record<Kind, number>;
+}
+
+export const emptyJournal: Journal = {
+  entries: [],
+  visited_ids: [],
+  counts: { country: 0, region: 0, city: 0, airport: 0 },
+};
+
+export class RequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export async function api<T>(path: string, request: RequestInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch("/api" + path, {
+      ...request,
+      headers: { ...(request.body ? { "Content-Type": "application/json" } : {}), ...request.headers },
+    });
+  } catch (error) {
+    if (request.signal?.aborted) throw error;
+    throw new Error("Не удалось связаться с журналом. Проверь соединение.");
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    let message = typeof body?.detail === "string" ? body.detail : "Не удалось выполнить запрос.";
+    if (response.status === 422) message = "Проверь введённые данные.";
+    throw new RequestError(message, response.status);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+export function placeName(place: Place) {
+  return place.name_local ?? place.name;
+}

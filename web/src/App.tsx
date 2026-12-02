@@ -1,0 +1,379 @@
+import {
+  ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert,
+  Compass, Earth, Flag, Layers3, LoaderCircle, LogOut, MapPin, Pencil, Plane,
+  Plus, Search, Trash2, X,
+} from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { AtlasMap } from "./AtlasMap";
+import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
+
+interface Owner {
+  username: string;
+}
+
+const kinds = {
+  country: { label: "Страны", singular: "Страна", icon: Flag },
+  region: { label: "Регионы", singular: "Регион", icon: Layers3 },
+  city: { label: "Города", singular: "Город", icon: MapPin },
+  airport: { label: "Аэропорты", singular: "Аэропорт", icon: Plane },
+};
+const allKinds = Object.keys(kinds) as Kind[];
+
+function Brand() {
+  return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
+}
+
+function Notice({ children }: { children: string }) {
+  return <div className="notice" role="alert"><CircleAlert size={16} /><span>{children}</span></div>;
+}
+
+function Login({ onLogin }: { onLogin: (owner: Owner) => void }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = new FormData(event.currentTarget);
+    setError("");
+    setPending(true);
+    try {
+      onLogin(await api<Owner>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username: body.get("username"), password: body.get("password") }),
+      }));
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <main className="login-layout">
+      <div className="login-lines" aria-hidden="true"><div /><div /><div /></div>
+      <div className="login-card">
+        <Brand />
+        <h1>Личный атлас</h1>
+        <p>Войди, чтобы открыть свою карту путешествий.</p>
+        <form onSubmit={submit}>
+          <label>Логин<input name="username" autoComplete="username" required maxLength={80} /></label>
+          <label>Пароль<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
+          {error && <Notice>{error}</Notice>}
+          <button className="primary" type="submit" disabled={pending}>
+            {pending ? <LoaderCircle className="spin" size={18} /> : <ArrowUpRight size={18} />} Войти
+          </button>
+        </form>
+      </div>
+    </main>
+  );
+}
+
+function PlaceIcon({ kind }: { kind: Kind }) {
+  const Icon = kinds[kind].icon;
+  return <span className={"place-icon " + kind}><Icon size={17} /></span>;
+}
+
+function dateText(date: string | null) {
+  if (!date) return "Без даты";
+  if (date.length === 4) return date;
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric", month: "long", timeZone: "UTC",
+    ...(date.length === 10 ? { day: "numeric" } : {}),
+  };
+  return new Intl.DateTimeFormat("ru", options).format(new Date(date.length === 7 ? date + "-01" : date));
+}
+
+interface DraftVisit { id: string; date: string; isNew: boolean }
+
+function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }) {
+  const [journal, setJournal] = useState(emptyJournal);
+  const [view, setView] = useState<"places" | "journal">("places");
+  const [kind, setKind] = useState<Kind | "all">("all");
+  const [query, setQuery] = useState("");
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [selected, setSelected] = useState<Place | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [searchError, setSearchError] = useState("");
+  const [draft, setDraft] = useState<DraftVisit | null>(null);
+  const loadVersion = useRef(0);
+  const pickVersion = useRef(0);
+  const sidePanel = useRef<HTMLElement>(null);
+
+  const showError = useCallback((error: unknown, display: (message: string) => void) => {
+    if (error instanceof RequestError && error.status === 401) onExpired();
+    else display((error as Error).message);
+  }, [onExpired]);
+
+  const reload = useCallback(async () => {
+    const version = ++loadVersion.current;
+    try {
+      const next = await api<Journal>("/journal");
+      if (version === loadVersion.current) setJournal(next);
+    } catch (error) {
+      if (version === loadVersion.current) showError(error, setNotice);
+    }
+  }, [showError]);
+
+  useEffect(() => {
+    void reload();
+    const sync = () => { if (!document.hidden) void reload(); };
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    const timer = window.setInterval(sync, 25000);
+    return () => {
+      ++loadVersion.current;
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+      window.clearInterval(timer);
+    };
+  }, [reload]);
+
+  useEffect(() => {
+    if (view !== "places") return;
+    const controller = new AbortController();
+    setSearchError("");
+    setLoading(true);
+    const timeout = window.setTimeout(async () => {
+      const params = new URLSearchParams({ q: query, limit: "24" });
+      if (kind !== "all") params.set("kind", kind);
+      try {
+        setPlaces(await api<Place[]>("/places?" + params.toString(), { signal: controller.signal }));
+      } catch (error) {
+        if (!controller.signal.aborted) showError(error, setSearchError);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, query ? 160 : 0);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [kind, query, view, showError]);
+
+  function choose(place: Place) {
+    ++pickVersion.current;
+    setSelected(place);
+    setDraft(null);
+    setNotice("");
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      window.setTimeout(() => sidePanel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+    }
+  }
+
+  function resetSelection() {
+    ++pickVersion.current;
+    setSelected(null);
+    setDraft(null);
+  }
+
+  async function pick(id: string) {
+    const version = ++pickVersion.current;
+    try {
+      const place = await api<Place>("/places/" + encodeURIComponent(id));
+      if (version === pickVersion.current) choose(place);
+    } catch (error) {
+      if (version === pickVersion.current) showError(error, setNotice);
+    }
+  }
+
+  async function mutate(path: string, options: RequestInit) {
+    setPending(true);
+    setNotice("");
+    try {
+      await api(path, options);
+      await reload();
+      return true;
+    } catch (error) {
+      showError(error, setNotice);
+      return false;
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function saveVisit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || !selected) return;
+    const { id, date, isNew } = draft;
+    const path = isNew
+      ? "/journal/places/" + encodeURIComponent(selected.id) + "/visits"
+      : "/journal/visits/" + id;
+    const saved = await mutate(path, {
+      method: isNew ? "POST" : "PATCH",
+      body: JSON.stringify({ ...(isNew ? { id } : {}), date: date.trim() || null }),
+    });
+    if (saved) setDraft(null);
+  }
+
+  async function signOut() {
+    setPending(true);
+    try {
+      await api("/auth/logout", { method: "POST" });
+      onExpired();
+    } catch (error) {
+      showError(error, setNotice);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function switchView(next: "places" | "journal") {
+    setView(next);
+    setKind("all");
+    resetSelection();
+  }
+
+  function edit(visit: Visit) {
+    setDraft({ id: visit.id, date: visit.date ?? "", isNew: false });
+  }
+
+  const entry = journal.entries.find(({ place }) => place.id === selected?.id);
+  const visited = new Set(journal.visited_ids);
+  const list = view === "journal"
+    ? journal.entries.filter(({ place }) => kind === "all" || place.kind === kind).map(({ place }) => place)
+    : places;
+
+  return (
+    <main className="dashboard">
+      <header className="topbar">
+        <Brand />
+        <div className="view-switch" role="group" aria-label="Раздел">
+          <button aria-pressed={view === "places"} onClick={() => switchView("places")}><Earth size={16} /> Карта</button>
+          <button aria-pressed={view === "journal"} onClick={() => switchView("journal")}><CalendarDays size={16} /> Журнал</button>
+        </div>
+        <div className="account">
+          <span title={owner.username} className="avatar">{owner.username.slice(0, 1).toUpperCase()}</span>
+          <button type="button" className="icon-button" aria-label="Выйти" onClick={signOut} disabled={pending}><LogOut size={18} /></button>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <aside ref={sidePanel} className="side-panel" aria-label="Места и визиты">
+          <div className="panel-head">
+            <h1>Мой атлас</h1>
+            <div className="stats" aria-label="Посещённые места">
+              {allKinds.map((category) => {
+                const Icon = kinds[category].icon;
+                return (
+                  <button className="stat" key={category} onClick={() => {
+                    setView("journal"); setKind(category); resetSelection();
+                  }}>
+                    <Icon size={16} />
+                    <strong>{journal.counts[category]}</strong><span>{kinds[category].label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
+          {selected ? (
+            <div className="detail" key={selected.id}>
+              <button className="light-button back" onClick={resetSelection}><ArrowLeft size={16} />
+                {view === "journal" ? "Журнал" : "К поиску"}
+              </button>
+              <div className="detail-title">
+                <PlaceIcon kind={selected.kind} />
+                <div><p>{kinds[selected.kind].singular}{selected.code && " · " + selected.code}</p>
+                  <h2>{placeName(selected)}</h2></div>
+              </div>
+              <button className={entry?.marked ? "secondary marked" : "primary"}
+                disabled={pending} aria-pressed={Boolean(entry?.marked)}
+                onClick={() => mutate("/journal/marks/" + encodeURIComponent(selected.id), {
+                  method: entry?.marked ? "DELETE" : "PUT",
+                })}>
+                {entry?.marked ? <Check size={18} /> : <Plus size={18} />}
+                {entry?.marked ? "Снять отметку" : visited.has(selected.id) ? "Отметить отдельно" : "Отметить посещение"}
+              </button>
+              <div className="visits-heading"><h3>Визиты</h3>
+                <button className="light-button" disabled={pending}
+                  onClick={() => setDraft({ id: crypto.randomUUID(), date: "", isNew: true })}>
+                  <Plus size={16} /> Добавить
+                </button>
+              </div>
+              {draft && <form className="visit-form" onSubmit={saveVisit}>
+                <label>Дата визита
+                  <input autoFocus value={draft.date} placeholder="ГГГГ, ГГГГ-ММ или ГГГГ-ММ-ДД" maxLength={10}
+                    onChange={(event) => setDraft({ ...draft, date: event.target.value })} />
+                </label>
+                <div className="visit-form-actions">
+                  <button className="secondary" disabled={pending} type="submit">Сохранить</button>
+                  <button className="icon-button" aria-label="Отменить" disabled={pending} type="button"
+                    onClick={() => setDraft(null)}><X size={18} /></button>
+                </div>
+              </form>}
+              {!!entry?.visits.length ? (
+                <ul className="visit-list">
+                  {entry.visits.map((visit) => (
+                    <li key={visit.id}>
+                      <CalendarDays size={16} /><span>{dateText(visit.date)}</span>
+                      <button className="icon-button" aria-label={"Изменить визит " + dateText(visit.date)}
+                        disabled={pending} onClick={() => edit(visit)}><Pencil size={15} /></button>
+                      <button className="icon-button delete" aria-label={"Удалить визит " + dateText(visit.date)}
+                        disabled={pending} onClick={async () => {
+                          const removed = await mutate("/journal/visits/" + visit.id, { method: "DELETE" });
+                          if (removed && draft?.id === visit.id) setDraft(null);
+                        }}><Trash2 size={15} /></button>
+                    </li>
+                  ))}
+                </ul>
+              ) : !draft && <p className="empty">Для этого места ещё нет записей о визитах.</p>}
+            </div>
+          ) : (
+            <div className="browse">
+              {view === "places" && (
+                <label className="search-box">
+                  <Search size={18} />
+                  <input value={query} onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Место или код аэропорта" aria-label="Поиск мест" maxLength={100} />
+                  {query && <button type="button" className="icon-button" aria-label="Очистить поиск"
+                    onClick={() => setQuery("")}><X size={16} /></button>}
+                </label>
+              )}
+              <div className="kinds" role="group" aria-label="Тип места">
+                <button aria-pressed={kind === "all"} onClick={() => setKind("all")}>Все</button>
+                {allKinds.map((category) => <button key={category} aria-pressed={kind === category}
+                  onClick={() => setKind(category)}>{kinds[category].label}</button>)}
+              </div>
+              <h2 className="list-title">{view === "journal" ? "Посещённые места" : query ? "Результаты" : "Места"}</h2>
+              {searchError && view === "places" && <Notice>{searchError}</Notice>}
+              {loading && view === "places" ? <p className="empty" role="status">Ищу места…</p>
+                : list.length ? (
+                  <ul className="place-list">
+                    {list.map((place) => (
+                      <li key={place.id}>
+                        <button type="button" onClick={() => choose(place)}>
+                          <PlaceIcon kind={place.kind} />
+                          <span className="place-text"><strong>{placeName(place)}</strong>
+                            <small>{kinds[place.kind].singular}{place.code && " · " + place.code}</small></span>
+                          {visited.has(place.id) ? <Check className="visited-tick" size={17} /> : <ChevronRight size={16} />}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : !searchError && <p className="empty">{view === "journal" ? "Отметки этого типа появятся здесь." : "Подходящих мест нет."}</p>}
+            </div>
+          )}
+        </aside>
+        <AtlasMap journal={journal} selected={selected} onPick={pick} />
+      </div>
+    </main>
+  );
+}
+
+export function App() {
+  const [owner, setOwner] = useState<Owner | null | undefined>(undefined);
+  const [error, setError] = useState("");
+  const expired = useCallback(() => setOwner(null), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Owner>("/auth/session", { signal: controller.signal }).then(setOwner).catch((error) => {
+      if (controller.signal.aborted) return;
+      if (error instanceof RequestError && error.status === 401) setOwner(null);
+      else setError((error as Error).message);
+    });
+    return () => controller.abort();
+  }, []);
+  if (error) return <main className="boot"><Brand /><Notice>{error}</Notice>
+    <button className="secondary" onClick={() => window.location.reload()}>Повторить</button></main>;
+  if (owner === undefined) return <main className="boot"><Brand /><LoaderCircle className="spin" aria-label="Открываю журнал" /></main>;
+  if (owner === null) return <Login onLogin={setOwner} />;
+  return <Dashboard owner={owner} onExpired={expired} />;
+}

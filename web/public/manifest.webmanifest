@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Trip Jinx",
+  "short_name": "Trip Jinx",
+  "description": "Личный атлас путешествий",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0c1722",
+  "background_color": "#0c1722",
+  "icons": [
+    { "src": "/icons/atlas-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/atlas-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
