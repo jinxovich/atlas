@@ -1,0 +1,22 @@
+[Unit]
+Description=Trip Jinx travel journal
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=trip_jinx
+Group=trip_jinx
+WorkingDirectory=/var/lib/trip-jinx/current
+EnvironmentFile=/var/lib/trip-jinx/runtime.env
+ExecStart=/var/lib/trip-jinx/current/.venv/bin/python -m uvicorn trip_jinx.main:app --host 127.0.0.1 --port 8716 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/trip-jinx
+
+[Install]
+WantedBy=multi-user.target
