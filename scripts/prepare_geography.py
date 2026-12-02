@@ -135,6 +135,7 @@ def feature(item: dict, geometry, continent=""):
         "id": item["id"],
         "geometry": mapping(geometry),
         "properties": {
+            "place_id": item["id"],
             "name": item["name_local"] or item["name"],
             "continent": continent,
             "country_id": item["country_id"],

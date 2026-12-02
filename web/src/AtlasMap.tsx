@@ -43,9 +43,9 @@ const style: StyleSpecification = {
   sky: { "sky-color": "#0d1926", "horizon-color": "#24394e", "fog-color": "#142437" },
   sources: {
     grid: { type: "geojson", data: grid() },
-    countries: { type: "geojson", data: "/geo/countries.geojson" },
-    regions: { type: "geojson", data: "/geo/regions.geojson", tolerance: 1.2 },
-    points: { type: "geojson", data: EMPTY_POINTS },
+    countries: { type: "geojson", data: "/geo/countries.geojson", promoteId: "place_id" },
+    regions: { type: "geojson", data: "/geo/regions.geojson", tolerance: 1.2, promoteId: "place_id" },
+    points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
     { id: "ocean", type: "background", paint: { "background-color": "#15283d" } },
@@ -172,11 +172,11 @@ export function AtlasMap({ journal, selected, onPick }: Props) {
     if (selected && !places.some((place) => place.id === selected.id)) places.push(selected);
     const features = places.filter(({ kind }) => kind === "city" || kind === "airport").map((place) => ({
       type: "Feature" as const, id: place.id,
-      properties: { kind: place.kind, name: placeName(place), selected: place.id === selected?.id },
+      properties: { place_id: place.id, kind: place.kind, name: placeName(place), selected: place.id === selected?.id },
       geometry: { type: "Point" as const, coordinates: [place.longitude, place.latitude] },
     }));
     current.getSource<GeoJSONSource>("points")?.setData({ type: "FeatureCollection", features });
-  }, [journal, selected, ready]);
+  }, [journal, selected, projection, ready]);
 
   useEffect(() => {
     if (!selected || !ready) return;
