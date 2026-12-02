@@ -1,0 +1,230 @@
+import re
+import unicodedata
+from datetime import UTC, datetime
+from datetime import date as calendar_date
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import case, delete, select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from .auth import require_owner
+from .db import Db
+from .models import Mark, Place, Visit
+
+PlaceKind = Literal["country", "region", "city", "airport"]
+KINDS = ("country", "region", "city", "airport")
+router = APIRouter(prefix="/api", dependencies=[Depends(require_owner)])
+
+
+def normalize(value: str) -> str:
+    characters = unicodedata.normalize("NFKD", value.casefold())
+    plain = "".join(
+        letter for letter in characters if not unicodedata.combining(letter)
+    )
+    return " ".join(re.findall(r"[^\W_]+", plain))
+
+
+class PlaceInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kind: PlaceKind
+    name: str
+    name_local: str | None
+    country_id: str | None
+    region_id: str | None
+    latitude: float
+    longitude: float
+    code: str | None
+
+
+class VisitDate(BaseModel):
+    date: str | None = None
+
+    @field_validator("date")
+    @classmethod
+    def validate_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", value):
+            raise ValueError("Укажи год, месяц или полную дату.")
+        parts = [int(part) for part in value.split("-")]
+        try:
+            calendar_date(*(parts + [1] * (3 - len(parts))))
+        except ValueError as exc:
+            raise ValueError("Проверь дату визита.") from exc
+        return value
+
+
+class NewVisit(VisitDate):
+    id: UUID
+
+
+class VisitInfo(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    date: str | None
+
+
+class JournalEntry(BaseModel):
+    place: PlaceInfo
+    marked: bool = False
+    visits: list[VisitInfo] = Field(default_factory=list)
+
+
+class Journal(BaseModel):
+    entries: list[JournalEntry]
+    visited_ids: list[str]
+    counts: dict[str, int]
+
+
+def known_place(db: Session, place_id: str) -> Place:
+    place = db.get(Place, place_id)
+    if place is None:
+        raise HTTPException(404, "Место не найдено.")
+    return place
+
+
+@router.get("/places", response_model=list[PlaceInfo])
+def places(
+    db: Db,
+    q: str = Query(default="", max_length=100),
+    kind: PlaceKind | None = None,
+    country: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=24, ge=1, le=50),
+):
+    statement = select(Place)
+    if kind:
+        statement = statement.where(Place.kind == kind)
+    if country:
+        statement = statement.where(Place.country_id == country)
+    words = normalize(q).split()[:8]
+    for word in words:
+        statement = statement.where(Place.search_text.contains(word, autoescape=True))
+    if words:
+        phrase = " ".join(words)
+        similarity = case(
+            (Place.code == phrase.upper(), 0),
+            (Place.search_text.startswith(phrase + " ", autoescape=True), 1),
+            else_=2,
+        )
+        statement = statement.order_by(similarity)
+    statement = statement.order_by(Place.importance.desc(), Place.name, Place.id).limit(
+        limit
+    )
+    return list(db.scalars(statement))
+
+
+@router.get("/places/{place_id}", response_model=PlaceInfo)
+def place_detail(place_id: str, db: Db):
+    return known_place(db, place_id)
+
+
+@router.get("/journal")
+def journal(db: Db) -> Journal:
+    entries: dict[str, JournalEntry] = {}
+    for place in db.scalars(select(Place).join(Mark, Mark.place_id == Place.id)):
+        entries[place.id] = JournalEntry(
+            place=PlaceInfo.model_validate(place), marked=True
+        )
+    visits = db.execute(
+        select(Visit, Place)
+        .join(Place, Visit.place_id == Place.id)
+        .order_by(Visit.date.desc().nulls_last(), Visit.created_at.desc(), Visit.id)
+    )
+    for visit, place in visits:
+        if place.id not in entries:
+            entries[place.id] = JournalEntry(place=PlaceInfo.model_validate(place))
+        entries[place.id].visits.append(VisitInfo.model_validate(visit))
+
+    visited: dict[str, set[str]] = {kind: set() for kind in KINDS}
+    for entry in entries.values():
+        place = entry.place
+        visited[place.kind].add(place.id)
+        if place.kind == "city" and place.region_id:
+            visited["region"].add(place.region_id)
+        if place.kind in ("city", "region") and place.country_id:
+            visited["country"].add(place.country_id)
+
+    visited_ids = set().union(*visited.values())
+    inherited = visited_ids.difference(entries)
+    if inherited:
+        for place in db.scalars(select(Place).where(Place.id.in_(inherited))):
+            entries[place.id] = JournalEntry(place=PlaceInfo.model_validate(place))
+
+    return Journal(
+        entries=sorted(
+            entries.values(),
+            key=lambda entry: entry.place.name_local or entry.place.name,
+        ),
+        visited_ids=sorted(visited_ids),
+        counts={kind: len(identifiers) for kind, identifiers in visited.items()},
+    )
+
+
+def insert_once(db: Session, model, values: dict, key: str) -> None:
+    insert = postgres_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
+    db.execute(
+        insert(model).values(**values).on_conflict_do_nothing(index_elements=[key])
+    )
+
+
+@router.put("/journal/marks/{place_id}", status_code=204)
+def add_mark(place_id: str, db: Db):
+    known_place(db, place_id)
+    insert_once(db, Mark, {"place_id": place_id}, "place_id")
+    db.commit()
+
+
+@router.delete("/journal/marks/{place_id}", status_code=204)
+def remove_mark(place_id: str, db: Db):
+    db.execute(delete(Mark).where(Mark.place_id == place_id))
+    db.commit()
+
+
+@router.post(
+    "/journal/places/{place_id}/visits", response_model=VisitInfo, status_code=201
+)
+def add_visit(place_id: str, payload: NewVisit, db: Db):
+    known_place(db, place_id)
+    visit_id = str(payload.id)
+    insert_once(
+        db,
+        Visit,
+        {
+            "id": visit_id,
+            "place_id": place_id,
+            "date": payload.date,
+            "created_at": datetime.now(UTC),
+        },
+        "id",
+    )
+    visit = db.get(Visit, visit_id)
+    if visit is None or visit.place_id != place_id:
+        raise HTTPException(409, "Эта запись уже связана с другим местом.")
+    result = VisitInfo.model_validate(visit)
+    db.commit()
+    return result
+
+
+@router.patch("/journal/visits/{visit_id}", response_model=VisitInfo)
+def edit_visit(visit_id: UUID, payload: VisitDate, db: Db):
+    visit = db.get(Visit, str(visit_id))
+    if visit is None:
+        raise HTTPException(404, "Визит не найден.")
+    visit.date = payload.date
+    result = VisitInfo.model_validate(visit)
+    db.commit()
+    return result
+
+
+@router.delete("/journal/visits/{visit_id}", status_code=204)
+def remove_visit(visit_id: UUID, db: Db):
+    db.execute(delete(Visit).where(Visit.id == str(visit_id)))
+    db.commit()
