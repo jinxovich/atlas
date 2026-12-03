@@ -62,8 +62,8 @@ def app():
         )
         db.add_all(
             [
-                place("country:USA", "country", "США"),
-                place("country:TUR", "country", "Турция"),
+                place("country:USA", "country", "США", code="US"),
+                place("country:TUR", "country", "Турция", code="TR"),
             ]
         )
         db.flush()
@@ -469,9 +469,41 @@ def test_entry_guide_returns_verified_catalog_matches_for_the_owner(
         assert guide["checked_on"] == edition.checked_on.isoformat()
         assert [rule["country"]["id"] for rule in guide["rules"]] == ["country:TUR"]
         assert guide["rules"][0]["sources"][0]["url"] == "https://example.com/"
+        imported = client.get("/api/entry", params={"include_reference": True}).json()
+        rules = {rule["country_id"]: rule for rule in imported["rules"]}
+        assert rules["country:TUR"]["verified"]
+        assert not rules["country:USA"]["verified"]
+        assert rules["country:USA"]["mode"] == "visa"
+        assert (
+            rules["country:USA"]["source_date"]
+            == imported["reference_on"]
+            == "2026-05-08"
+        )
+        assert (
+            rules["country:USA"]["sources"][0]["url"] == "https://edem.cc/#/country/USA"
+        )
         other = client.get("/api/entry", params={"passport": "other"}).json()
         assert other["rules"] == []
         assert other["checked_on"] is None
+
+
+def test_edem_snapshot_keeps_coverage_and_prefers_verified_rules():
+    snapshot = entry.load_edem_snapshot()
+    today = date(2026, 12, 4)
+    catalog = entry.entry_catalog("RU", today)
+    assert len({rule.code for rule in snapshot.rules}) == len(catalog.records) == 201
+    assert len([rule for rule in catalog.records.values() if rule.verified]) == 14
+    taiwan = catalog.records["country:TWN"]
+    assert taiwan.mode == "evisa" and taiwan.verified
+    assert catalog.records["country:KOS"].mode == "visa"
+    assert catalog.records["country:PSX"].mode == "visa"
+    assert catalog.records["country:SDS"].mode == "evisa"
+    assert catalog.records["country:RUS"].mode == "domestic"
+    assert catalog.records["region:NOR-901"].mode == "free"
+    assert catalog.records["region:NOR-901"].verified
+    after_taiwan_scheme = entry.entry_catalog("RU", today, date(2027, 7, 7))
+    assert "country:TWN" not in after_taiwan_scheme.records
+    assert not entry.entry_catalog("TR", today).records
 
 
 def test_access_and_session_revocation(app):
@@ -1028,9 +1060,16 @@ def test_conversations_keep_context_and_history_separate(app, monkeypatch):
 def test_travel_profile_is_private_and_passed_to_the_assistant(app, monkeypatch):
     app.state.settings = replace(app.state.settings, selectel_api_key="fake")
     requests = []
+    visa_checks = []
 
-    async def answer(_tools, messages, finish, _metrics):
+    async def answer(tools, messages, finish, _metrics):
         requests.append(messages[-1]["content"])
+        visa_checks.append(
+            tools.execute(
+                "check_entry_rules",
+                '{"destination_id":"country:USA","passport_country":null,"arrival_on":null}',
+            )
+        )
         turn = await finish(assistant.Reply(text="Хорошо."))
         yield assistant.event("done", turn=turn.model_dump(mode="json"))
 
@@ -1045,16 +1084,23 @@ def test_travel_profile_is_private_and_passed_to_the_assistant(app, monkeypatch)
             "display_name": "  Алекс ",
             "home_city": "Казань",
             "travel_preferences": "Пешие маршруты",
+            "passport_country": " tr ",
         },
     )
     profile = {
         "display_name": "Алекс",
         "home_city": "Казань",
         "travel_preferences": "Пешие маршруты",
+        "passport_country": "TR",
     }
     assert saved.status_code == 200 and saved.json() == profile
     assert owner.get(profile_path).json() == profile
     assert owner.put(profile_path, json={"home_city": "x" * 121}).status_code == 422
+    assert owner.put(profile_path, json={"passport_country": "ZZ"}).status_code == 422
+    assert owner.get("/api/entry").json()["passport"] == "TR"
+    assert owner.get("/api/entry", params={"passport": "RU"}).json()["passport"] == "RU"
+    options = owner.get("/api/entry/passports").json()
+    assert {"code": "TR", "name": "Турция"} in options
 
     visitor = TestClient(app)
     assert log_in(visitor, "traveler", GUEST_PASSWORD).status_code == 200
@@ -1066,9 +1112,16 @@ def test_travel_profile_is_private_and_passed_to_the_assistant(app, monkeypatch)
         assert assistant_events(response)[-1]["type"] == "done"
     assert json.loads(requests[0])["профиль_путешественника"] == profile
     assert requests[1] == "Спланируй поездку"
-    assert owner.put(profile_path, json={"home_city": " "}).json() == dict.fromkeys(
-        profile
+    assert (
+        visa_checks[0]["status"] == "unknown"
+        and visa_checks[0]["passport_country"] == "TR"
     )
+    assert visa_checks[1] == {"status": "passport_required"}
+    old_client_profile = owner.put(profile_path, json={"home_city": " "}).json()
+    assert old_client_profile == {**dict.fromkeys(profile), "passport_country": "TR"}
+    assert owner.put(
+        profile_path, json={"passport_country": None}
+    ).json() == dict.fromkeys(profile)
 
 
 def test_itinerary_photos_use_raster_credits_and_are_private(app, monkeypatch):

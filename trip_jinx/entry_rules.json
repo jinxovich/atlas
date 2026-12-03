@@ -174,6 +174,22 @@
           "url": "https://israel-entry.piba.gov.il/"
         }
       ]
+    },
+    {
+      "country_id": "region:NOR-901",
+      "mode": "free",
+      "checked_on": "2026-12-04",
+      "summary": "Для самого Шпицбергена виза не нужна. Для маршрута через материковую Норвегию или другую страну Шенгена проверь условия транзита. Если требуется шенгенская виза, для поездки туда и обратно через Шенген нужны как минимум два въезда.",
+      "sources": [
+        {
+          "label": "Губернатор Шпицбергена",
+          "url": "https://www.sysselmesteren.no/en/visas-and-immigration/"
+        },
+        {
+          "label": "Иммиграционная служба Норвегии",
+          "url": "https://www.udi.no/en/word-definitions/svalbard/"
+        }
+      ]
     }
   ]
 }

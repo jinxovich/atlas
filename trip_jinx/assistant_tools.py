@@ -10,8 +10,15 @@ from sqlalchemy.orm import Session
 
 from .browser_reader import read_public_page
 from .config import Settings
+from .entry import (
+    TRAVEL_CENTRE,
+    PassportCode,
+    entry_catalog,
+    entry_today,
+    known_passport,
+)
 from .flights import FlightQuery, FlightResults, find_airports, find_prices
-from .journal import PlaceInfo, match_places
+from .journal import PlaceInfo, known_place, match_places
 from .models import Place
 
 PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
@@ -42,6 +49,12 @@ class FlightSearch(BaseModel):
     departure: date
     return_on: date | None
     adults: Annotated[int, Field(ge=1, le=9)]
+
+
+class EntryCheck(BaseModel):
+    destination_id: PlaceId | None
+    passport_country: PassportCode | None
+    arrival_on: date | None
 
 
 class FlightCard(BaseModel):
@@ -92,6 +105,16 @@ TOOLS = {
             "Укажи IATA аэропорта вылета, точные даты и число взрослых. "
             "destination_id — ID города, страны или аэропорта из каталога, "
             "либо null для выбранного места. return_on — null для билета в одну сторону."
+        ),
+    ),
+    "check_entry_rules": (
+        EntryCheck,
+        (
+            "Посмотри условия туристического въезда по паспорту и дате. "
+            "Для выбранного на карте места передавай destination_id=null, иначе ID из атласа. "
+            "Для паспорта из профиля передавай passport_country=null, для явно указанного "
+            "другого паспорта — двубуквенный код страны. Если дата неизвестна, используй arrival_on=null. "
+            "Статусы reference и unknown требуют сверки с актуальным официальным источником."
         ),
     ),
     "read_page": (
@@ -162,6 +185,7 @@ class AssistantTools:
     engine: Engine
     settings: Settings
     place: PlaceInfo | None
+    passport_country: str | None = None
     flights: list[FlightCard] = field(default_factory=list)
     itinerary: Itinerary | None = None
     opened_pages: int = 0
@@ -187,6 +211,47 @@ class AssistantTools:
             return {"error": "Проверь параметры инструмента."}
         except HTTPException as error:
             return {"error": error.detail}
+
+    def check_entry_rules(self, query: EntryCheck) -> dict:
+        passport = query.passport_country or self.passport_country
+        if not passport:
+            return {"status": "passport_required"}
+        with Session(self.engine) as db:
+            issuer = known_passport(db, passport)
+            if issuer is None:
+                return {"status": "passport_required"}
+            place = (
+                known_place(db, query.destination_id)
+                if query.destination_id
+                else self.place
+            )
+            if place is None:
+                return {"status": "destination_required"}
+            catalog = entry_catalog(passport, entry_today(), query.arrival_on)
+            destinations = (place.id, place.region_id, place.country_id)
+            rule = next(
+                (
+                    catalog.records[key]
+                    for key in destinations
+                    if key in catalog.records
+                ),
+                None,
+            )
+            destination_id = rule.country_id if rule else place.country_id or place.id
+            destination = db.get(Place, destination_id) or place
+            return {
+                "status": ("verified" if rule.verified else "reference")
+                if rule
+                else "unknown",
+                "passport_country": passport,
+                "passport_name": issuer.name_local or issuer.name,
+                "destination": destination.name_local or destination.name,
+                "arrival_on": query.arrival_on.isoformat()
+                if query.arrival_on
+                else None,
+                "rule": rule.model_dump(mode="json") if rule else None,
+                "travel_centre": TRAVEL_CENTRE,
+            }
 
     def find_places(self, query: PlaceSearch) -> dict:
         statement = select(Place)

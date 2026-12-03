@@ -6,6 +6,7 @@ const number = new Intl.NumberFormat("ru");
 const seconds = new Intl.NumberFormat("ru", { maximumFractionDigits: 1 });
 const duration = (ms: number) => `${seconds.format(ms / 1000)} с`;
 const toolNames: Record<string, string> = {
+  check_entry_rules: "Проверка условий въезда",
   find_airports: "Поиск аэропортов",
   find_flights: "Поиск перелётов",
   find_places: "Поиск мест",

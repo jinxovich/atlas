@@ -1,11 +1,14 @@
 import { AlertCircle, Check, LoaderCircle, LogOut } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
+import type { PassportCountry } from "./entry";
+import { PassportOptions } from "./PassportOptions";
 
 interface Profile {
   display_name: string | null;
   home_city: string | null;
   travel_preferences: string | null;
+  passport_country: string | null;
 }
 
 interface Props {
@@ -13,10 +16,13 @@ interface Props {
   signingOut: boolean;
   notice: string;
   onSignOut: () => void;
+  passportCountries: PassportCountry[] | null;
+  passportError: string;
+  onRetryPassports: () => void;
   showError: (error: unknown, display: (message: string) => void) => void;
 }
 
-export function ProfilePanel({ username, signingOut, notice, onSignOut, showError }: Props) {
+export function ProfilePanel({ username, signingOut, notice, onSignOut, showError, passportCountries, passportError, onRetryPassports }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -69,6 +75,17 @@ export function ProfilePanel({ username, signingOut, notice, onSignOut, showErro
         <label>Город вылета
           <input value={profile.home_city ?? ""} maxLength={120} disabled={saving} placeholder="Например, Казань" onChange={(event) => change("home_city", event.target.value)} />
         </label>
+        <label>Страна паспорта
+          <select value={profile.passport_country ?? ""} disabled={saving || !passportCountries}
+            onChange={(event) => change("passport_country", event.target.value)}>
+            <option value="">Не указана</option>
+            <PassportOptions countries={passportCountries} value={profile.passport_country ?? ""} />
+          </select>
+        </label>
+        {passportError && <div>
+          <p className="notice" role="alert">{passportError}</p>
+          <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>
+        </div>}
         <label>Предпочтения в поездках
           <textarea value={profile.travel_preferences ?? ""} maxLength={1000} rows={4} disabled={saving}
             placeholder="Например, люблю пешие маршруты и предпочитаю прямые перелёты"

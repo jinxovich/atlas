@@ -9,7 +9,7 @@ import { AtlasTabs, type AtlasView } from "./AtlasTabs";
 import { AssistantPanel } from "./AssistantPanel";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { EntryPanel } from "./EntryPanel";
-import type { DestinationRule, EntryGuide } from "./entry";
+import type { DestinationRule, EntryGuide, PassportCountry } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 import { scrollBehavior, useContentEntrance } from "./motion";
 import { ProfilePanel } from "./ProfilePanel";
@@ -97,7 +97,10 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   const [kind, setKind] = useState<Kind | "all">("all");
   const [query, setQuery] = useState("");
   const [entryQuery, setEntryQuery] = useState("");
-  const [passport, setPassport] = useState("RU");
+  const [passportOverride, setPassportOverride] = useState("");
+  const [passportCountries, setPassportCountries] = useState<PassportCountry[] | null>(null);
+  const [passportError, setPassportError] = useState("");
+  const [passportRetry, setPassportRetry] = useState(0);
   const [guide, setGuide] = useState<EntryGuide | null>(null);
   const [guideError, setGuideError] = useState("");
   const [guideRetry, setGuideRetry] = useState(0);
@@ -119,6 +122,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   const sidePanel = useRef<HTMLElement>(null);
   const panelContent = useContentEntrance<HTMLDivElement>(view);
   const panelScroll = useRef(0);
+  const needsPassports = view === "profile" || view === "entry";
 
   useEffect(() => () => cancelAnimationFrame(panelScroll.current), []);
 
@@ -164,6 +168,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
       if (isEntry) {
         params.append("kind", "country");
         params.append("kind", "city");
+        params.append("kind", "region");
       } else if (kind !== "all") params.set("kind", kind);
       try {
         const found = await api<Place[]>("/places?" + params.toString(), { signal: controller.signal });
@@ -178,15 +183,29 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   }, [kind, query, entryQuery, view, showError]);
 
   useEffect(() => {
+    if (!needsPassports || passportCountries) return;
+    const controller = new AbortController();
+    setPassportError("");
+    api<PassportCountry[]>("/entry/passports", { signal: controller.signal }).then((countries) => {
+      if (!controller.signal.aborted) setPassportCountries(countries.sort((a, b) => a.name.localeCompare(b.name, "ru")));
+    }).catch((failure) => {
+      if (!controller.signal.aborted) showError(failure, setPassportError);
+    });
+    return () => controller.abort();
+  }, [needsPassports, passportCountries, passportRetry, showError]);
+
+  useEffect(() => {
     if (view !== "entry") return;
     const controller = new AbortController();
     setGuide(null);
     setGuideError("");
-    api<EntryGuide>("/entry?passport=" + encodeURIComponent(passport), { signal: controller.signal })
+    const params = new URLSearchParams({ include_reference: "true" });
+    if (passportOverride) params.set("passport", passportOverride);
+    api<EntryGuide>("/entry?" + params.toString(), { signal: controller.signal })
       .then((next) => { if (!controller.signal.aborted) setGuide(next); })
       .catch((error) => { if (!controller.signal.aborted) showError(error, setGuideError); });
     return () => controller.abort();
-  }, [passport, view, guideRetry, showError]);
+  }, [passportOverride, view, guideRetry, showError]);
 
   useEffect(() => {
     if (view !== "trips" && !assistantOpen) return;
@@ -295,6 +314,11 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     setNotice("");
     resetSelection();
     if (next !== view) {
+      if (next === "entry") {
+        setPassportOverride("");
+        setGuide(null);
+        setGuideError("");
+      }
       setAssistantOpen(false);
       sidePanel.current?.scrollTo(0, 0);
       if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo(0, 0);
@@ -334,7 +358,8 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Профиль" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
           {view === "profile" ? <ProfilePanel username={owner.username} signingOut={pending} notice={notice}
-            onSignOut={signOut} showError={showError} />
+            onSignOut={signOut} showError={showError} passportCountries={passportCountries} passportError={passportError}
+            onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
             onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
@@ -342,9 +367,11 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
               onBack={() => setShowFlights(false)} showError={showError} />
           ) : view === "entry" ? <>
             {notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
-            <EntryPanel passport={passport} onPassport={(value) => {
-              setGuide(null); setGuideError(""); setPassport(value);
-            }} guide={guide} guideError={guideError} onRetry={() => setGuideRetry((version) => version + 1)}
+            <EntryPanel passport={passportOverride || guide?.passport || ""} onPassport={(value) => {
+              if (value !== passportOverride) { setGuide(null); setGuideError(""); setPassportOverride(value); }
+            }} passportCountries={passportCountries} passportError={passportError}
+              onRetryPassports={() => setPassportRetry((value) => value + 1)}
+              guide={guide} guideError={guideError} onRetry={() => setGuideRetry((version) => version + 1)}
               selected={selected} onChoose={choose} onBack={resetSelection} onFlights={openFlights}
               query={entryQuery} onQuery={setEntryQuery}
               results={places} searching={loading} searchError={searchError} />
