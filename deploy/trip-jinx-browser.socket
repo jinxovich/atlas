@@ -1,0 +1,13 @@
+[Unit]
+Description=Trip Jinx Chromium socket
+
+[Socket]
+ListenStream=/run/trip-jinx-browser.sock
+SocketMode=0660
+SocketGroup=trip_jinx
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

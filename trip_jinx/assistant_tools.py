@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from .browser_reader import read_public_page
 from .config import Settings
 from .flights import FlightQuery, FlightResults, find_airports, find_prices
 from .journal import PlaceInfo, match_places
@@ -29,6 +30,10 @@ class AirportSearch(BaseModel):
 
 class WebSearch(BaseModel):
     query: Annotated[str, Field(min_length=2, max_length=240)]
+
+
+class ReadPage(BaseModel):
+    url: Annotated[str, Field(min_length=8, max_length=2048)]
 
 
 class FlightSearch(BaseModel):
@@ -86,6 +91,13 @@ TOOLS = {
             "Укажи IATA аэропорта вылета, точные даты и число взрослых. "
             "destination_id — ID города, страны или аэропорта из каталога, "
             "либо null для выбранного места. return_on — null для билета в одну сторону."
+        ),
+    ),
+    "read_page": (
+        ReadPage,
+        (
+            "Открой публичную страницу в Chromium и прочитай видимый текст. "
+            "Используй URL из сообщения пользователя или из найденного источника."
         ),
     ),
     "show_itinerary": (
@@ -148,6 +160,17 @@ class AssistantTools:
     place: PlaceInfo | None
     flights: list[FlightCard] = field(default_factory=list)
     itinerary: Itinerary | None = None
+    opened_pages: int = 0
+
+    def available(self, schemas: list[dict]) -> list[dict]:
+        if self.settings.browser_socket:
+            return schemas
+        return [
+            schema
+            for schema in schemas
+            if (schema.get("name") or schema.get("function", {}).get("name"))
+            != "read_page"
+        ]
 
     def execute(self, name: str, arguments: str) -> dict:
         if name not in TOOLS:
@@ -224,6 +247,14 @@ class AssistantTools:
         if card not in self.flights:
             self.flights.append(card)
         return card.model_dump(mode="json")
+
+    def read_page(self, query: ReadPage) -> dict:
+        if not self.settings.browser_socket:
+            return {"error": "Chromium пока недоступен."}
+        if self.opened_pages >= 2:
+            return {"error": "Уже открыты две страницы для этого сообщения."}
+        self.opened_pages += 1
+        return read_public_page(self.settings.browser_socket, query.url)
 
     def show_itinerary(self, itinerary: Itinerary) -> dict:
         stops = [stop for day in itinerary.days for stop in day.stops if stop.place_id]

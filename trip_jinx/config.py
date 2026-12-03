@@ -17,6 +17,7 @@ class Settings:
     openai_model: str = "gpt-5.4-mini"
     selectel_api_key: str = field(default="", repr=False)
     selectel_model: str = "deepseek/deepseek-v4.1-flash-1017"
+    browser_socket: str = ""
 
     @property
     def assistant_enabled(self) -> bool:
@@ -41,4 +42,5 @@ class Settings:
             selectel_api_key=environ.get("SELECTEL_API_KEY", "").strip(),
             selectel_model=environ.get("SELECTEL_MODEL", cls.selectel_model).strip()
             or cls.selectel_model,
+            browser_socket=environ.get("BROWSER_SOCKET", "").strip(),
         )
