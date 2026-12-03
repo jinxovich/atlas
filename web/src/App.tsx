@@ -8,6 +8,7 @@ import { AtlasMap } from "./AtlasMap";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { EntryPanel } from "./EntryPanel";
 import type { DestinationRule, EntryGuide } from "./entry";
+import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 
 interface Owner {
   username: string;
@@ -97,6 +98,8 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   const [guideRetry, setGuideRetry] = useState(0);
   const [places, setPlaces] = useState<Place[]>([]);
   const [selected, setSelected] = useState<Place | null>(null);
+  const [showFlights, setShowFlights] = useState(false);
+  const [flightOrigin, setFlightOrigin] = useState<FlightAirport | null>(null);
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
@@ -177,6 +180,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     setSelected(place);
     setDraft(null);
     setNotice("");
+    if (place.kind === "region") setShowFlights(false);
     if (window.matchMedia("(max-width: 760px)").matches) {
       window.setTimeout(() => sidePanel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
     }
@@ -186,6 +190,15 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     ++pickVersion.current;
     setSelected(null);
     setDraft(null);
+    setShowFlights(false);
+  }
+
+  function openFlights() {
+    setShowFlights(true);
+    sidePanel.current?.scrollTo(0, 0);
+    if (window.matchMedia("(max-width: 760px)").matches) {
+      sidePanel.current?.scrollIntoView({ block: "start" });
+    }
   }
 
   async function pick(id: string) {
@@ -277,12 +290,16 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
 
       <div className="workspace">
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : "Места и визиты"}>
-          {view === "entry" ? <>
+          {showFlights && selected ? (
+            <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
+              onBack={() => setShowFlights(false)} showError={showError} />
+          ) : view === "entry" ? <>
             {notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
             <EntryPanel passport={passport} onPassport={(value) => {
               setGuide(null); setGuideError(""); setPassport(value);
             }} guide={guide} guideError={guideError} onRetry={() => setGuideRetry((version) => version + 1)}
-              selected={selected} onChoose={choose} onBack={resetSelection} query={entryQuery} onQuery={setEntryQuery}
+              selected={selected} onChoose={choose} onBack={resetSelection} onFlights={openFlights}
+              query={entryQuery} onQuery={setEntryQuery}
               results={places} searching={loading} searchError={searchError} />
           </> : <>
           <div className="panel-head">
@@ -317,6 +334,8 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
                 {entry?.marked ? <Check size={18} /> : <Plus size={18} />}
                 {entry?.marked ? "Снять отметку" : visited.has(selected.id) ? "Отметить отдельно" : "Отметить посещение"}
               </button>
+              {selected.kind !== "region" && <button className="secondary place-flights" type="button"
+                onClick={openFlights}><Plane size={17} /> Авиабилеты</button>}
               <div className="visits-heading"><h3>Визиты</h3>
                 <button className="light-button" disabled={pending}
                   onClick={() => setDraft({ id: crypto.randomUUID(), date: "", isNew: true })}>
@@ -389,7 +408,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
           </>}
         </aside>
         <AtlasMap journal={journal} selected={selected} onPick={pick}
-          entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
+          flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
       </div>
     </main>
   );

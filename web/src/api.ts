@@ -55,7 +55,7 @@ export async function api<T>(path: string, request: RequestInit = {}): Promise<T
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     let message = typeof body?.detail === "string" ? body.detail : "Не удалось выполнить запрос.";
-    if (response.status === 422) message = "Проверь введённые данные.";
+    if (response.status === 422 && typeof body?.detail !== "string") message = "Проверь введённые данные.";
     throw new RequestError(message, response.status);
   }
   if (response.status === 204) return undefined as T;

@@ -166,15 +166,16 @@ interface Props {
   journal: Journal;
   selected: Place | null;
   onPick: (id: string) => void;
+  flightSelection: boolean;
   entryRules?: DestinationRule[];
 }
 
-export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
+export function AtlasMap({ journal, selected, onPick, flightSelection, entryRules }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
   const entryMode = entryRules !== undefined;
-  const mode = useRef(entryMode);
+  const countrySelection = useRef(entryMode || flightSelection);
   const painted = useRef<string[]>([]);
   const previous = useRef<Place | null>(null);
   const [ready, setReady] = useState(false);
@@ -182,7 +183,7 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
   const [mapError, setMapError] = useState("");
   const [cityError, setCityError] = useState(false);
   select.current = onPick;
-  mode.current = entryMode;
+  countrySelection.current = entryMode || flightSelection;
 
   useEffect(() => {
     if (!container.current) return;
@@ -215,7 +216,7 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
         const nearby = dots.length && current.queryRenderedFeatures(area, { layers: dots })[0];
         if (nearby) return nearby;
       }
-      const boundaries = (mode.current ? ["countries-fill"] : ["regions-fill", "countries-fill"])
+      const boundaries = (countrySelection.current ? ["countries-fill"] : ["regions-fill", "countries-fill"])
         .filter((layer) => current.getLayer(layer));
       return boundaries.length ? current.queryRenderedFeatures(point, { layers: boundaries })[0] : undefined;
     };

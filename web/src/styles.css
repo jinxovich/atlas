@@ -240,6 +240,68 @@ a { color: inherit; }
 .entry-list button { padding-left: 4px; padding-right: 3px; }
 .swatch { width: 10px; height: 10px; border: 1px solid #58635a55; border-radius: 1px; flex: none; }
 .entry-status { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: .96rem; }
+.place-flights { width: 100%; margin-top: 9px; }
+.flight-head .back { margin: 0 0 9px; }
+.flight-form { display: grid; gap: 12px; }
+.flight-form label, .field-label {
+  display: block;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 600;
+}
+.flight-form label small { font-weight: 400; }
+.flight-form label select, .flight-form label input,
+.flight-origin-selection {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 41px;
+  padding: 8px 9px;
+  margin-top: 5px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--paper);
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 500;
+}
+.flight-origin .search-box { margin-top: 5px; }
+.flight-origin-selection { display: flex; align-items: center; gap: 8px; padding-block: 0; }
+.flight-origin-selection span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.flight-airports { list-style: none; padding: 2px 0; margin: 4px 0 0; max-height: 184px; overflow: auto; }
+.flight-airports button {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--text);
+  font: inherit;
+  font-size: .8rem;
+}
+.flight-airports button:hover, .flight-airports button:focus-visible { background: var(--wash); }
+.flight-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.flight-passengers { max-width: 120px; }
+.flight-notice { margin-top: 12px; }
+.flight-results { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 13px; }
+.flight-result-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 5px 12px; }
+.flight-result-title h2 { font: 400 1.24rem/1.2 var(--serif); margin: 0; }
+.flight-result-title span { font-size: .72rem; color: var(--muted); }
+.flight-offer { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.flight-offer-heading, .flight-offer-times { display: flex; justify-content: space-between; gap: 8px; }
+.flight-offer-heading strong:first-child { display: inline-flex; align-items: center; gap: 5px; }
+.flight-offer-times { margin-top: 3px; font-size: .78rem; }
+.flight-offer p, .flight-offer details { color: var(--muted); font-size: .76rem; margin: 7px 0 0; }
+.flight-offer details ul { list-style: none; padding: 0 0 0 8px; margin: 7px 0 0; }
+.flight-offer .light-button { margin-top: 6px; }
+.flight-alternatives { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.flight-alternatives .field-label { flex-basis: 100%; }
+.flight-alternatives a { display: inline-flex; gap: 3px; align-items: center; font-size: .79rem; padding: 6px 0; }
 .entry-stay { margin: 4px 0 0 18px; color: var(--muted); font-size: .88rem; }
 .entry-summary { margin-top: 13px; font-size: .94rem; }
 .entry-date { margin-top: 16px; color: var(--muted); font-size: .83rem; }

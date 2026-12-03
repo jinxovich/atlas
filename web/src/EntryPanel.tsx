@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, ChevronRight, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChevronRight, Plane, Search, X } from "lucide-react";
 import { placeName, type Place } from "./api";
 import { entryStyles, travelCentre, type EntryGuide } from "./entry";
 
@@ -11,6 +11,7 @@ interface Props {
   selected: Place | null;
   onChoose: (place: Place) => void;
   onBack: () => void;
+  onFlights: () => void;
   query: string;
   onQuery: (query: string) => void;
   results: Place[];
@@ -26,7 +27,7 @@ function entryCountryId(place: Place) {
 }
 
 export function EntryPanel({
-  passport, onPassport, guide, guideError, onRetry, selected, onChoose, onBack,
+  passport, onPassport, guide, guideError, onRetry, selected, onChoose, onBack, onFlights,
   query, onQuery, results, searching, searchError,
 }: Props) {
   const link = guide?.travel_centre ?? travelCentre;
@@ -76,6 +77,7 @@ export function EntryPanel({
         <p className="entry-summary">Для выбранного паспорта и направления сверь условия в IATA Travel Centre.</p>
       </>}
       <a className="travel-link" href={link} target="_blank" rel="noreferrer">Проверить маршрут в IATA<ArrowUpRight size={15} /></a>
+      <button className="secondary place-flights" type="button" onClick={onFlights}><Plane size={17} /> Авиабилеты</button>
     </section> : <div className="browse entry-browse">
       <label className="search-box">
         <Search size={18} />
