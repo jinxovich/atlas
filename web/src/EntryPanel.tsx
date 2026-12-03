@@ -21,13 +21,17 @@ interface Props {
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeZone: "UTC" });
 const comparePlaces = (first: Place, second: Place) => placeName(first).localeCompare(placeName(second), "ru");
 
+function entryCountryId(place: Place) {
+  return place.kind === "country" ? place.id : place.country_id ?? "";
+}
+
 export function EntryPanel({
   passport, onPassport, guide, guideError, onRetry, selected, onChoose, onBack,
   query, onQuery, results, searching, searchError,
 }: Props) {
   const link = guide?.travel_centre ?? travelCentre;
   const rules = new Map(guide?.rules.map((rule) => [rule.country_id, rule]));
-  const rule = selected ? rules.get(selected.id) : undefined;
+  const rule = selected ? rules.get(entryCountryId(selected)) : undefined;
   const hasQuery = Boolean(query.trim());
   const list = hasQuery ? results : (guide?.rules.map(({ country }) => country).sort(comparePlaces) ?? []);
   const loadingGuide = !guide && !guideError;
@@ -49,6 +53,7 @@ export function EntryPanel({
     {selected ? <section className="detail entry-detail" aria-label="Правила для направления">
       <button className="light-button back" onClick={onBack}><ArrowLeft size={16} /> К направлениям</button>
       <h2>{placeName(selected)}</h2>
+      {selected.kind === "city" && rule && <p className="entry-scope">Правила для страны въезда · {placeName(rule.country)}</p>}
       {loadingGuide ? <p className="empty" role="status">Загружаю справочник…</p> : rule ? <>
         <div className="entry-status">
           <span className="swatch" style={{ backgroundColor: entryStyles[rule.mode].color }} />
@@ -75,7 +80,7 @@ export function EntryPanel({
       <label className="search-box">
         <Search size={18} />
         <input value={query} onChange={(event) => onQuery(event.target.value)}
-          placeholder="Страна или территория" aria-label="Поиск направления" maxLength={100} />
+          placeholder="Страна, территория или город" aria-label="Поиск направления" maxLength={100} />
         {query && <button type="button" className="icon-button" aria-label="Очистить поиск"
           onClick={() => onQuery("")}><X size={16} /></button>}
       </label>
@@ -89,10 +94,12 @@ export function EntryPanel({
       ) : list.length ? (
         <ul className="place-list entry-list">
           {list.map((place) => {
-            const status = entryStyles[rules.get(place.id)?.mode ?? "unknown"];
+            const rule = rules.get(entryCountryId(place));
+            const status = entryStyles[rule?.mode ?? "unknown"];
+            const location = place.kind === "city" ? (rule ? placeName(rule.country) : "Город") + " · " : "";
             return <li key={place.id}><button type="button" onClick={() => onChoose(place)}>
               <span className="swatch" style={{ backgroundColor: status.color }} />
-              <span className="place-text"><strong>{placeName(place)}</strong><small>{status.label}</small></span>
+              <span className="place-text"><strong>{placeName(place)}</strong><small>{location}{status.label}</small></span>
               <ChevronRight size={16} />
             </button></li>;
           })}

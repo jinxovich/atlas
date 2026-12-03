@@ -1,25 +1,27 @@
 import { Earth, LocateFixed, Map as MapIcon, Minus, Plus } from "lucide-react";
-import type { Feature, FeatureCollection, Geometry } from "geojson";
+import type { Feature, FeatureCollection, Geometry, Point } from "geojson";
 import {
   Map as MapLibre,
   Popup,
   setWorkerUrl,
   type ExpressionSpecification,
   type GeoJSONSource,
+  type MapMouseEvent,
   type StyleSpecification,
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import type { Journal, Place } from "./api";
-import { placeName } from "./api";
+import { api, placeName } from "./api";
 import { entryStyles, type DestinationRule, type EntryMode } from "./entry";
 
 setWorkerUrl(workerUrl);
 
 const HOME: [number, number] = [24, 28];
 const HOME_ZOOM = 1.52;
-const PICK_LAYERS = ["places-points", "regions-fill", "countries-fill"];
-const DETAIL_LAYERS = ["places-points", "regions-fill", "region-lines"];
+const POINT_LAYERS = ["places-points", "catalog-city-labels", "catalog-city-dots"];
+const DETAIL_LAYERS = ["regions-fill", "region-lines"];
+const CITY_ZOOM = 2.7;
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
 const visitedLand = "#80a78a";
 const journalLand: ExpressionSpecification = ["case",
@@ -30,6 +32,34 @@ const journalLand: ExpressionSpecification = ["case",
 
 function homeZoom(width: number) {
   return Math.min(HOME_ZOOM, Math.max(0.65, Math.log2(width / 185)));
+}
+
+function placePoints(places: Place[], selectedId?: string): FeatureCollection<Point> {
+  return {
+    type: "FeatureCollection",
+    features: places.map((place, rank) => ({
+      type: "Feature", id: place.id,
+      properties: { place_id: place.id, kind: place.kind, name: placeName(place), rank, selected: place.id === selectedId },
+      geometry: { type: "Point", coordinates: [place.longitude, place.latitude] },
+    })),
+  };
+}
+
+function cityQuery(map: MapLibre) {
+  const zoom = map.getZoom();
+  if (zoom < CITY_ZOOM) return null;
+  const bounds = map.getBounds();
+  const west = bounds.getWest();
+  const east = bounds.getEast();
+  const fullWidth = Math.abs(east - west) >= 360;
+  const wrap = (longitude: number) => ((longitude + 180) % 360 + 360) % 360 - 180;
+  return new URLSearchParams({
+    west: String(fullWidth ? -180 : wrap(west)),
+    south: String(Math.max(-90, bounds.getSouth())),
+    east: String(fullWidth ? 180 : wrap(east)),
+    north: String(Math.min(90, bounds.getNorth())),
+    limit: zoom < 3.8 ? "50" : zoom < 6 ? "125" : "200",
+  });
 }
 
 function grid(): FeatureCollection {
@@ -59,6 +89,7 @@ const style: StyleSpecification = {
     grid: { type: "geojson", data: grid() },
     countries: { type: "geojson", data: "/geo/countries.geojson", promoteId: "place_id" },
     regions: { type: "geojson", data: "/geo/regions.geojson", tolerance: 1.2, promoteId: "place_id" },
+    "catalog-cities": { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
     points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
@@ -97,6 +128,29 @@ const style: StyleSpecification = {
       paint: { "line-color": "#284d3c", "line-width": 2,
         "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 1, 0] } },
     {
+      id: "catalog-city-dots", type: "circle", source: "catalog-cities", minzoom: CITY_ZOOM,
+      paint: {
+        "circle-color": "#4b6054",
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], CITY_ZOOM, 1.8, 8, 3.1],
+        "circle-stroke-color": "#f7f4eb",
+        "circle-stroke-width": 0.65,
+      },
+    },
+    {
+      id: "catalog-city-labels", type: "symbol", source: "catalog-cities", minzoom: 3.8,
+      layout: {
+        "symbol-sort-key": ["get", "rank"],
+        "text-field": ["get", "name"],
+        "text-font": ["sans-serif"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 3.8, 11, 8, 13],
+        "text-anchor": "top",
+        "text-offset": [0, 0.5],
+        "text-padding": 4,
+        "text-max-width": 14,
+      },
+      paint: { "text-color": "#344e41", "text-halo-color": "#f7f4eb", "text-halo-width": 1.25 },
+    },
+    {
       id: "places-points", type: "circle", source: "points",
       paint: {
         "circle-radius": ["case", ["get", "selected"], 7, 4.5],
@@ -126,6 +180,7 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
   const [ready, setReady] = useState(false);
   const [projection, setProjection] = useState<"globe" | "mercator">("globe");
   const [mapError, setMapError] = useState("");
+  const [cityError, setCityError] = useState(false);
   select.current = onPick;
   mode.current = entryMode;
 
@@ -148,12 +203,24 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
     const tooltip = new Popup({
       closeOnClick: false, closeButton: false, offset: 12, className: "atlas-tooltip", focusAfterOpen: false,
     });
-    const featureAt = (point: Parameters<MapLibre["queryRenderedFeatures"]>[0]) => {
-      const layers = (mode.current ? ["countries-fill"] : PICK_LAYERS).filter((layer) => current.getLayer(layer));
-      return layers.length ? current.queryRenderedFeatures(point, { layers })[0] : undefined;
+    const featureAt = (point: MapMouseEvent["point"], padding = 0) => {
+      const markers = POINT_LAYERS.filter((layer) => current.getLayer(layer));
+      const marker = markers.length && current.queryRenderedFeatures(point, { layers: markers })[0];
+      if (marker) return marker;
+      if (padding) {
+        const dots = markers.filter((layer) => layer !== "catalog-city-labels");
+        const area: [[number, number], [number, number]] = [
+          [point.x - padding, point.y - padding], [point.x + padding, point.y + padding],
+        ];
+        const nearby = dots.length && current.queryRenderedFeatures(area, { layers: dots })[0];
+        if (nearby) return nearby;
+      }
+      const boundaries = (mode.current ? ["countries-fill"] : ["regions-fill", "countries-fill"])
+        .filter((layer) => current.getLayer(layer));
+      return boundaries.length ? current.queryRenderedFeatures(point, { layers: boundaries })[0] : undefined;
     };
     current.on("click", (event) => {
-      const feature = featureAt(event.point);
+      const feature = featureAt(event.point, 6);
       if (feature?.id !== undefined) select.current(String(feature.id));
     });
     current.on("mousemove", (event) => {
@@ -178,6 +245,40 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
 
   useEffect(() => {
     if (ready) map.current?.setProjection({ type: projection });
+  }, [projection, ready]);
+
+  useEffect(() => {
+    const current = map.current;
+    if (!ready || !current) return;
+    let pending: AbortController | undefined;
+    const loadCities = async () => {
+      pending?.abort();
+      setCityError(false);
+      const source = current.getSource<GeoJSONSource>("catalog-cities");
+      if (!source) return;
+      const query = cityQuery(current);
+      if (!query) {
+        source.setData(EMPTY_POINTS);
+        return;
+      }
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const cities = await api<Place[]>("/places/cities?" + query.toString(), { signal: controller.signal });
+        if (!controller.signal.aborted) source.setData(placePoints(cities));
+      } catch {
+        if (!controller.signal.aborted) {
+          source.setData(EMPTY_POINTS);
+          setCityError(true);
+        }
+      }
+    };
+    current.on("moveend", loadCities);
+    void loadCities();
+    return () => {
+      current.off("moveend", loadCities);
+      pending?.abort();
+    };
   }, [projection, ready]);
 
   useEffect(() => {
@@ -217,20 +318,18 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
     if (selected) setState(selected.id, { selected: true });
     previous.current = selected;
 
-    const places = journal.entries.map((entry) => entry.place);
+    const places = entryMode ? [] : journal.entries.map((entry) => entry.place);
     if (selected && !places.some((place) => place.id === selected.id)) places.push(selected);
-    const features = places.filter(({ kind }) => kind === "city" || kind === "airport").map((place) => ({
-      type: "Feature" as const, id: place.id,
-      properties: { place_id: place.id, kind: place.kind, name: placeName(place), selected: place.id === selected?.id },
-      geometry: { type: "Point" as const, coordinates: [place.longitude, place.latitude] },
-    }));
-    current.getSource<GeoJSONSource>("points")?.setData({ type: "FeatureCollection", features });
-  }, [journal, selected, projection, ready]);
+    const points = places.filter(({ kind }) => kind === "city" || (!entryMode && kind === "airport"));
+    current.getSource<GeoJSONSource>("points")?.setData(placePoints(points, selected?.id));
+  }, [journal, selected, entryMode, projection, ready]);
 
   useEffect(() => {
     if (!selected || !ready) return;
     const zoom = selected.kind === "country" ? 2.75 : selected.kind === "region" ? 4.4 : 5.1;
-    map.current?.flyTo({ center: [selected.longitude, selected.latitude], zoom, duration: 850 });
+    const current = map.current;
+    const targetZoom = selected.kind === "city" && current ? Math.max(zoom, current.getZoom()) : zoom;
+    current?.flyTo({ center: [selected.longitude, selected.latitude], zoom: targetZoom, duration: 850 });
   }, [selected, ready]);
 
   const modes = new Set(entryRules?.map(({ mode }) => mode));
@@ -251,6 +350,7 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
       </div>
       {mapError && <div className="map-message" role="status">{mapError}</div>}
       {!ready && !mapError && <div className="map-message" role="status">Открываю карту…</div>}
+      {cityError && !mapError && <div className="map-message" role="status">Не удалось загрузить города. Поиск доступен в списке.</div>}
       <div className="map-navigation" role="group" aria-label="Управление картой">
         <button type="button" aria-label="Приблизить" onClick={() => map.current?.zoomIn()}><Plus size={19} /></button>
         <button type="button" aria-label="Отдалить" onClick={() => map.current?.zoomOut()}><Minus size={19} /></button>
@@ -264,8 +364,8 @@ export function AtlasMap({ journal, selected, onPick, entryRules }: Props) {
       </ul>
       <div className="map-credits">
         <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>
+        <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
         {!entryMode && <>
-          <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
           <span>·</span><a href="https://ourairports.com/" target="_blank" rel="noreferrer">OurAirports</a>
         </>}
       </div>
