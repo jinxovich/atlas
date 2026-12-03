@@ -3,12 +3,12 @@ import type { Place } from "./api";
 export const travelCentre = "https://www.iatatravelcentre.com/";
 
 export const entryStyles = {
-  free: { label: "Без визы", color: "#6e9a74" },
-  visa: { label: "Нужна виза", color: "#bd7165" },
-  evisa: { label: "Электронная виза", color: "#798abf" },
-  arrival: { label: "Виза по прибытии", color: "#d1a24e" },
-  authorization: { label: "Электронное разрешение", color: "#a381a6" },
-  unknown: { label: "Требует проверки", color: "#dedbd0" },
+  free: { label: "Без визы", color: "#b394ec" },
+  visa: { label: "Нужна виза", color: "#eba274" },
+  evisa: { label: "Электронная виза", color: "#d9c9f3" },
+  arrival: { label: "Виза по прибытии", color: "#8864be" },
+  authorization: { label: "Электронное разрешение", color: "#564471" },
+  unknown: { label: "Требует проверки", color: "#fcfaff" },
 };
 
 export type EntryMode = Exclude<keyof typeof entryStyles, "unknown">;

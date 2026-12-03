@@ -23,11 +23,12 @@ const POINT_LAYERS = ["places-points", "catalog-city-labels", "catalog-city-dots
 const DETAIL_LAYERS = ["regions-fill", "region-lines"];
 const CITY_ZOOM = 2.7;
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
-const visitedLand = "#80a78a";
+const visitedLand = "#ad91dc";
+const selectedStroke = "#ae5222";
 const journalLand: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "#adc7a5",
+  ["boolean", ["feature-state", "selected"], false], "#ffdabd",
   ["boolean", ["feature-state", "visited"], false], visitedLand,
-  "#e8e3d1",
+  "#fcfaff",
 ];
 
 function homeZoom(width: number) {
@@ -85,9 +86,9 @@ const style: StyleSpecification = {
   version: 8,
   projection: { type: "globe" },
   sky: {
-    "sky-color": "#dce7e3",
-    "horizon-color": "#cedfda",
-    "fog-color": "#e3ece8",
+    "sky-color": "#f0ebf9",
+    "horizon-color": "#e5dcf4",
+    "fog-color": "#f5f0fc",
     "atmosphere-blend": 0.1,
   },
   sources: {
@@ -98,9 +99,9 @@ const style: StyleSpecification = {
     points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
-    { id: "ocean", type: "background", paint: { "background-color": "#c8dedb" } },
+    { id: "ocean", type: "background", paint: { "background-color": "#e0d6f2" } },
     { id: "ocean-grid", type: "line", source: "grid",
-      paint: { "line-width": 0.7, "line-color": "#668d89", "line-opacity": 0.26 } },
+      paint: { "line-width": 0.7, "line-color": "#6e5697", "line-opacity": 0.25 } },
     {
       id: "countries-fill", type: "fill", source: "countries",
       paint: {
@@ -109,16 +110,16 @@ const style: StyleSpecification = {
     },
     {
       id: "country-lines", type: "line", source: "countries",
-      paint: { "line-color": "#6f7b68", "line-opacity": 0.65,
+      paint: { "line-color": "#5c4d71", "line-opacity": 0.65,
         "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.6, 5, 1.1] },
     },
     {
       id: "regions-fill", type: "fill", source: "regions", minzoom: 3.7,
       paint: {
         "fill-color": ["case",
-          ["boolean", ["feature-state", "selected"], false], "#59866b",
-          ["boolean", ["feature-state", "visited"], false], "#457759",
-          "#7d8773",
+          ["boolean", ["feature-state", "selected"], false], "#ee995d",
+          ["boolean", ["feature-state", "visited"], false], "#7545b7",
+          "#6d5b86",
         ],
         "fill-opacity": ["case",
           ["boolean", ["feature-state", "selected"], false], 0.60,
@@ -128,16 +129,16 @@ const style: StyleSpecification = {
       },
     },
     { id: "region-lines", type: "line", source: "regions", minzoom: 3.7,
-      paint: { "line-color": "#697a63", "line-opacity": 0.43, "line-width": 0.6 } },
+      paint: { "line-color": "#6d5b86", "line-opacity": 0.43, "line-width": 0.6 } },
     { id: "country-selected", type: "line", source: "countries",
-      paint: { "line-color": "#284d3c", "line-width": 2,
+      paint: { "line-color": selectedStroke, "line-width": 2,
         "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 1, 0] } },
     {
       id: "catalog-city-dots", type: "circle", source: "catalog-cities", minzoom: CITY_ZOOM,
       paint: {
-        "circle-color": "#4b6054",
+        "circle-color": "#5d4978",
         "circle-radius": ["interpolate", ["linear"], ["zoom"], CITY_ZOOM, 1.8, 8, 3.1],
-        "circle-stroke-color": "#f7f4eb",
+        "circle-stroke-color": "#fff",
         "circle-stroke-width": 0.65,
       },
     },
@@ -153,14 +154,15 @@ const style: StyleSpecification = {
         "text-padding": 4,
         "text-max-width": 14,
       },
-      paint: { "text-color": "#344e41", "text-halo-color": "#f7f4eb", "text-halo-width": 1.25 },
+      paint: { "text-color": "#271c36", "text-halo-color": "#fff", "text-halo-width": 1.25 },
     },
     {
       id: "places-points", type: "circle", source: "points",
       paint: {
         "circle-radius": ["case", ["get", "selected"], 7, 4.5],
-        "circle-color": ["case", ["==", ["get", "kind"], "airport"], "#3a7087", "#32664d"],
-        "circle-stroke-color": "#f7f4eb",
+        "circle-color": ["case", ["get", "selected"], selectedStroke,
+          ["==", ["get", "kind"], "airport"], "#382257", "#6c45b1"],
+        "circle-stroke-color": "#fff",
         "circle-stroke-width": 1.5,
       },
     },
@@ -197,7 +199,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       current = new MapLibre({
         container: container.current, style, center: HOME, zoom: homeZoom(container.current.clientWidth),
         minZoom: 0.5, maxZoom: 12, dragRotate: false, pitchWithRotate: false,
-        attributionControl: false,
+        attributionControl: false, locale: { "Map.Title": "Карта" },
       });
     } catch {
       setMapError("Карта недоступна в этом браузере. Поиск и журнал доступны в списке.");
