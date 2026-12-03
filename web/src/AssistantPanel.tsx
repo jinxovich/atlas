@@ -208,7 +208,7 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
         <button type="button" className="light-button" onClick={() => setRefresh((current) => current + 1)}>Повторить</button>
       </div>}
       {history && !history.enabled && <p className="assistant-info" role="status">
-        Для работы чата нужно подключить OpenAI.
+        Для работы чата нужно подключить модель.
       </p>}
       {history?.enabled && !history.turns.length && !pending && <p className="assistant-info">
         Расскажи, куда хочешь поехать и что тебе интересно. Можно начать с места на карте.
