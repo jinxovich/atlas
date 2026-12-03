@@ -94,6 +94,50 @@ def log_in(client, username="jinx", password=PASSWORD):
     )
 
 
+def test_city_layer_picks_cities_in_bounds_and_crosses_the_dateline(app):
+    east = place("city:east", "city", "Восточный", country="country:USA")
+    east.longitude, east.latitude, east.importance = 175, 52, 100
+    west = place("city:west", "city", "Западный", country="country:USA")
+    west.longitude, west.latitude, west.importance = -176, 53, 75
+    south = place("city:south", "city", "Южный", country="country:USA")
+    south.longitude, south.latitude, south.importance = 175, 45, 125
+    with Session(app.state.engine) as db:
+        db.add_all([east, west, south])
+        db.commit()
+
+    with TestClient(app) as client:
+        path = "/api/places/cities"
+        bounds = {"west": 170, "east": -170, "south": 50, "north": 55}
+        assert client.get(path, params=bounds).status_code == 401
+        assert log_in(client).status_code == 200
+        result = client.get(path, params=bounds)
+        assert result.status_code == 200
+        assert [city["id"] for city in result.json()] == ["city:east", "city:west"]
+        assert [
+            city["id"]
+            for city in client.get(path, params={**bounds, "limit": 1}).json()
+        ] == ["city:east"]
+        around_origin = {"west": -1, "east": 1, "south": -1, "north": 1}
+        assert [
+            city["id"] for city in client.get(path, params=around_origin).json()
+        ] == ["city:NYC"]
+        assert client.get(path, params={**bounds, "north": 49}).status_code == 422
+
+
+def test_search_can_return_countries_and_cities_together(app):
+    with TestClient(app) as client:
+        assert log_in(client).status_code == 200
+        result = client.get("/api/places", params={"kind": ["country", "city"]})
+        assert result.status_code == 200
+        assert {place["id"] for place in result.json()} == {
+            "country:TUR",
+            "country:USA",
+            "city:NYC",
+        }
+        city = client.get("/api/places", params={"kind": "city", "q": "Нью-Йорк"})
+        assert [place["id"] for place in city.json()] == ["city:NYC"]
+
+
 def test_accounts_have_independent_marks_and_visit_ids(app):
     with TestClient(app) as first, TestClient(app) as second:
         assert log_in(first).status_code == 200

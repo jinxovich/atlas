@@ -2,12 +2,12 @@ import re
 import unicodedata
 from datetime import UTC, datetime
 from datetime import date as calendar_date
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import case, delete, select
+from sqlalchemy import case, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -18,6 +18,8 @@ from .models import Mark, Place, Visit
 
 PlaceKind = Literal["country", "region", "city", "airport"]
 KINDS = ("country", "region", "city", "airport")
+Latitude = Annotated[float, Query(ge=-90, le=90)]
+Longitude = Annotated[float, Query(ge=-180, le=180)]
 router = APIRouter(prefix="/api", dependencies=[Depends(require_account)])
 
 
@@ -95,13 +97,13 @@ def known_place(db: Session, place_id: str) -> Place:
 def places(
     db: Db,
     q: str = Query(default="", max_length=100),
-    kind: PlaceKind | None = None,
+    kind: Annotated[list[PlaceKind] | None, Query(max_length=len(KINDS))] = None,
     country: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=24, ge=1, le=50),
 ):
     statement = select(Place)
     if kind:
-        statement = statement.where(Place.kind == kind)
+        statement = statement.where(Place.kind.in_(kind))
     if country:
         statement = statement.where(Place.country_id == country)
     words = normalize(q).split()[:8]
@@ -117,6 +119,33 @@ def places(
         statement = statement.order_by(similarity)
     statement = statement.order_by(Place.importance.desc(), Place.name, Place.id).limit(
         limit
+    )
+    return list(db.scalars(statement))
+
+
+@router.get("/places/cities", response_model=list[PlaceInfo])
+def cities_in_bounds(
+    db: Db,
+    west: Longitude,
+    south: Latitude,
+    east: Longitude,
+    north: Latitude,
+    limit: int = Query(default=150, ge=1, le=200),
+):
+    if south > north:
+        raise HTTPException(422, "Южная граница должна быть ниже северной.")
+    longitude_range = (
+        Place.longitude.between(west, east)
+        if west <= east
+        else or_(Place.longitude >= west, Place.longitude <= east)
+    )
+    statement = (
+        select(Place)
+        .where(
+            Place.kind == "city", Place.latitude.between(south, north), longitude_range
+        )
+        .order_by(Place.importance.desc(), Place.id)
+        .limit(limit)
     )
     return list(db.scalars(statement))
 
