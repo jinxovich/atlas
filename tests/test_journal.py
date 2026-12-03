@@ -765,12 +765,16 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
         }
 
     def stream(*choices):
+        usage = {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
         return httpx.Response(
             200,
             text="".join(
                 "data: " + json.dumps({"choices": [{"index": 0, **choice}]}) + "\n\n"
                 for choice in choices
             )
+            + "data: "
+            + json.dumps({"choices": [], "usage": usage})
+            + "\n\n"
             + "data: [DONE]\n\n",
             headers={"content-type": "text/event-stream"},
         )
@@ -781,6 +785,8 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
         body = json.loads(request.content)
         assert body["model"] == "deepseek/deepseek-v4.1-flash-1017"
         assert body["reasoning_effort"] == "off"
+        if body.get("stream"):
+            assert body["stream_options"] == {"include_usage": True}
         transcript.append(body)
         if len(transcript) == 1:
             assert body["stream"] is True and "plugins" not in body
@@ -840,6 +846,11 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
             return httpx.Response(
                 200,
                 json={
+                    "usage": {
+                        "prompt_tokens": 24,
+                        "completion_tokens": 4,
+                        "total_tokens": 28,
+                    },
                     "choices": [
                         {
                             "message": {
@@ -858,7 +869,7 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
                                 ],
                             }
                         }
-                    ]
+                    ],
                 },
             )
         assert len(transcript) == 3 and "plugins" not in body
@@ -899,6 +910,24 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
     assert any(event["type"] == "delta" for event in events)
     reply = events[-1]["turn"]["reply"]
     assert reply["text"] == "Перелёты и источники готовы."
+    metrics = reply["metrics"]
+    assert metrics["tokens"] == {
+        "input_tokens": 48,
+        "output_tokens": 10,
+        "total_tokens": 58,
+    }
+    assert not metrics["partial_tokens"]
+    assert [tool["name"] for tool in metrics["tools"]] == [
+        "find_flights",
+        "search_web",
+        "read_page",
+    ]
+    assert all(tool["elapsed_ms"] is not None for tool in metrics["tools"])
+    assert any(
+        item["type"] == "metrics"
+        and any(tool["elapsed_ms"] is None for tool in item["metrics"]["tools"])
+        for item in events
+    )
     assert reply["flights"][0]["origin"] == "JFK"
     assert reply["citations"] == [
         {"title": "Visit Istanbul", "url": "https://visit.istanbul/", "end": None},

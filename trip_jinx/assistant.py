@@ -16,7 +16,8 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .assistant_selectel import SELECTEL_BASE_URL, ChatRound, web_search
+from .assistant_metrics import AnswerMetrics, ReplyMetrics, TokenUsage
+from .assistant_selectel import SELECTEL_BASE_URL, ChatRound, chat_tokens, web_search
 from .assistant_tools import (
     RESPONSE_TOOLS,
     SELECTEL_TOOLS,
@@ -56,7 +57,8 @@ INSTRUCTIONS = """
 При готовом плане вызови show_itinerary. Сгруппируй места по дням и районам,
 учти переезды и темп. Если просят изменить план, отправь обновлённый маршрут.
 Подставляй ID только из каталога или контекста карты. Кратко резюмируй итог
-простым текстом, карточки маршрута и перелётов отобразятся отдельно.
+текстом с Markdown. Оформляй ссылки как [название](https://адрес).
+Карточки маршрута и перелётов отобразятся отдельно.
 """.strip()
 
 
@@ -77,6 +79,7 @@ class Reply(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     flights: list[FlightCard] = Field(default_factory=list)
     itinerary: Itinerary | None = None
+    metrics: ReplyMetrics | None = None
 
 
 class Turn(BaseModel):
@@ -221,6 +224,10 @@ def event(kind: str, **data) -> str:
     return "data: " + json.dumps({"type": kind, **data}, ensure_ascii=False) + "\n\n"
 
 
+def metrics_event(metrics: AnswerMetrics) -> str:
+    return event("metrics", metrics=metrics.snapshot().model_dump(mode="json"))
+
+
 def cite(url: str, title: str, end: int | None = None) -> Citation | None:
     try:
         parts = urlsplit(url)
@@ -293,7 +300,11 @@ type FinishTurn = Callable[[Reply], Awaitable[Turn]]
 
 
 async def complete_reply(
-    tools: AssistantTools, text: str, citations: list[Citation], finish: FinishTurn
+    tools: AssistantTools,
+    text: str,
+    citations: list[Citation],
+    finish: FinishTurn,
+    metrics: AnswerMetrics,
 ) -> str:
     if not text.strip() and not (tools.itinerary or tools.flights):
         raise IncompleteReply
@@ -303,13 +314,14 @@ async def complete_reply(
             citations=citations,
             flights=tools.flights,
             itinerary=tools.itinerary,
+            metrics=metrics.snapshot(),
         )
     )
     return event("done", turn=turn.model_dump(mode="json"))
 
 
 async def generate_openai(
-    tools: AssistantTools, messages: list, finish: FinishTurn
+    tools: AssistantTools, messages: list, finish: FinishTurn, metrics: AnswerMetrics
 ) -> AsyncIterator[str]:
     consulted: dict[str, Citation] = {}
     async with AsyncOpenAI(
@@ -317,6 +329,7 @@ async def generate_openai(
     ) as client:
         for _ in range(7):
             response = None
+            search_calls: dict[str, Callable[[], None]] = {}
             stream = await client.responses.create(
                 model=tools.settings.openai_model,
                 instructions=trip_instructions(tools),
@@ -339,11 +352,32 @@ async def generate_openai(
                         update.type == "response.output_item.added"
                         and update.item.type == "web_search_call"
                     ):
+                        search_calls[update.item.id] = metrics.begin_tool("search_web")
                         yield event("status", text="Проверяю источники…")
+                        yield metrics_event(metrics)
+                    elif update.type == "response.output_item.done" and (
+                        completed_search := search_calls.get(update.item.id)
+                    ):
+                        completed_search()
+                        yield metrics_event(metrics)
                     elif update.type == "response.completed":
                         response = update.response
             if response is None:
                 raise IncompleteReply
+
+            for completed_search in search_calls.values():
+                completed_search()
+            usage = response.usage
+            metrics.add_usage(
+                TokenUsage(
+                    input_tokens=usage.input_tokens,
+                    output_tokens=usage.output_tokens,
+                    total_tokens=usage.total_tokens,
+                )
+                if usage is not None
+                else None
+            )
+            yield metrics_event(metrics)
 
             calls = []
             for item in response.output:
@@ -360,15 +394,21 @@ async def generate_openai(
                 extra = [
                     source for url, source in consulted.items() if url not in cited_urls
                 ]
-                yield await complete_reply(tools, text, [*inline, *extra[:6]], finish)
+                yield await complete_reply(
+                    tools, text, [*inline, *extra[:6]], finish, metrics
+                )
                 return
 
             messages.extend(response.output)
             for call in calls:
+                finish_tool = metrics.begin_tool(call.name)
                 yield event("status", text=TOOL_STATUS.get(call.name, "Готовлю ответ…"))
+                yield metrics_event(metrics)
                 result = await run_in_threadpool(
                     tools.execute, call.name, call.arguments
                 )
+                finish_tool()
+                yield metrics_event(metrics)
                 if call.name == "read_page":
                     remember_opened_page(result, consulted)
                 messages.append(
@@ -382,15 +422,18 @@ async def generate_openai(
 
 
 async def selectel_search(
-    client: AsyncOpenAI, model: str, query: str
+    client: AsyncOpenAI, model: str, query: str, metrics: AnswerMetrics
 ) -> tuple[dict, list[Citation]]:
     try:
-        answer = await web_search(client, model, query)
+        result = await web_search(client, model, query)
     except APIError as error:
+        metrics.add_usage(None)
         logger.warning("Trip Supporter web search failed: %s", type(error).__name__)
         return {"error": "Веб-поиск временно недоступен."}, []
-    if answer is None:
+    metrics.add_usage(chat_tokens(result.usage))
+    if not result.choices:
         return {"error": "Веб-поиск не вернул ответ."}, []
+    answer = result.choices[0].message
     sources = {}
     for annotation in answer.annotations or ():
         if annotation.type == "url_citation":
@@ -408,7 +451,7 @@ async def selectel_search(
 
 
 async def generate_selectel(
-    tools: AssistantTools, messages: list, finish: FinishTurn
+    tools: AssistantTools, messages: list, finish: FinishTurn, metrics: AnswerMetrics
 ) -> AsyncIterator[str]:
     instructions = (
         f"{trip_instructions(tools)}\n"
@@ -433,10 +476,12 @@ async def generate_selectel(
             reply = ChatRound()
             async for text in reply.stream(client, model, messages, definitions):
                 yield event("delta", text=text)
+            metrics.add_usage(chat_tokens(reply.usage))
+            yield metrics_event(metrics)
             text = "".join(reply.text)
             if not reply.calls and reply.finish_reason == "stop":
                 yield await complete_reply(
-                    tools, text, list(consulted.values()), finish
+                    tools, text, list(consulted.values()), finish, metrics
                 )
                 return
             calls = list(reply.calls.values())
@@ -455,7 +500,9 @@ async def generate_selectel(
                 }
             )
             for call in calls:
+                finish_tool = metrics.begin_tool(call.name)
                 yield event("status", text=TOOL_STATUS.get(call.name, "Готовлю ответ…"))
+                yield metrics_event(metrics)
                 if call.name != "search_web":
                     result = await run_in_threadpool(
                         tools.execute, call.name, call.arguments
@@ -473,12 +520,16 @@ async def generate_selectel(
                         result = {"error": "Уточни запрос для поиска."}
                     else:
                         searched = True
-                        result, citations = await selectel_search(client, model, query)
+                        result, citations = await selectel_search(
+                            client, model, query, metrics
+                        )
                         consulted.update(
                             (citation.url, citation) for citation in citations
                         )
                 if call.name == "read_page":
                     remember_opened_page(result, consulted)
+                finish_tool()
+                yield metrics_event(metrics)
                 messages.append(
                     {
                         "role": "tool",
@@ -490,10 +541,10 @@ async def generate_selectel(
 
 
 async def generate(
-    tools: AssistantTools, messages: list, finish: FinishTurn
+    tools: AssistantTools, messages: list, finish: FinishTurn, metrics: AnswerMetrics
 ) -> AsyncIterator[str]:
     provider = generate_selectel if tools.settings.selectel_api_key else generate_openai
-    async for update in provider(tools, messages, finish):
+    async for update in provider(tools, messages, finish, metrics):
         yield update
 
 
@@ -540,10 +591,11 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
         state.assistant_busy.add(account_id)
         try:
             async with asyncio.timeout(90):
+                metrics = AnswerMetrics()
                 yield event("status", text="Готовлю ответ…")
                 tools = AssistantTools(state.engine, state.settings, place)
                 async for update in generate(
-                    tools, model_input(history, message, place), finish
+                    tools, model_input(history, message, place), finish, metrics
                 ):
                     yield update
         except ChatChanged:

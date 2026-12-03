@@ -24,11 +24,19 @@ export interface Itinerary {
   }[];
 }
 
+export interface ReplyMetrics {
+  elapsed_ms: number;
+  tokens: { input_tokens: number; output_tokens: number; total_tokens: number } | null;
+  partial_tokens: boolean;
+  tools: { name: string; elapsed_ms: number | null }[];
+}
+
 export interface Reply {
   text: string;
   citations: Citation[];
   flights: FlightCard[];
   itinerary: Itinerary | null;
+  metrics?: ReplyMetrics | null;
 }
 
 export interface Turn {
@@ -49,7 +57,7 @@ export interface OutgoingMessage {
   place_id: string | null;
 }
 
-type Progress = { type: "status" | "delta"; text: string };
+type Progress = { type: "status" | "delta"; text: string } | { type: "metrics"; metrics: ReplyMetrics };
 type ChatEvent = Progress | { type: "error"; text: string } | { type: "done"; turn: Turn };
 
 export async function sendMessage(
