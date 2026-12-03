@@ -76,11 +76,11 @@ export function EntryPanel({
           {rule.verified ? "Проверено" : "Данные от"} <time dateTime={rule.source_date}>{dateFormat.format(new Date(rule.source_date))}</time>
           {!rule.verified && " · сверь перед поездкой"}
         </p>
-        <ul className="entry-sources" aria-label="Источники условий въезда">
+        {rule.sources.length > 0 && <ul className="entry-sources" aria-label="Источники условий въезда">
           {rule.sources.map(({ label, url }) => <li key={url}>
             <a href={url} target="_blank" rel="noreferrer">{label}<ArrowUpRight size={15} /></a>
           </li>)}
-        </ul>
+        </ul>}
       </> : <>
         <div className="entry-status"><span className="swatch" style={{ backgroundColor: entryStyles.unknown.color }} />
           <strong>{entryStyles.unknown.label}</strong>
@@ -102,7 +102,7 @@ export function EntryPanel({
         {!hasQuery && !!guide?.rules.length && <span>{guide.rules.length}</span>}
       </h2>
       {!hasQuery && guide?.reference_on && <p className="entry-scope">
-        Сводка edem.cc от <time dateTime={guide.reference_on}>{dateFormat.format(new Date(guide.reference_on))}</time> отмечена как справочная.
+        Справочные данные от <time dateTime={guide.reference_on}>{dateFormat.format(new Date(guide.reference_on))}</time>
       </p>}
       {searchError && hasQuery && <p className="empty" role="alert">{searchError}</p>}
       {(searching && hasQuery) || (loadingGuide && !hasQuery) ? (

@@ -479,16 +479,14 @@ def test_entry_guide_returns_verified_catalog_matches_for_the_owner(
             == imported["reference_on"]
             == "2026-05-08"
         )
-        assert (
-            rules["country:USA"]["sources"][0]["url"] == "https://edem.cc/#/country/USA"
-        )
+        assert rules["country:USA"]["sources"] == []
         other = client.get("/api/entry", params={"passport": "other"}).json()
         assert other["rules"] == []
         assert other["checked_on"] is None
 
 
-def test_edem_snapshot_keeps_coverage_and_prefers_verified_rules():
-    snapshot = entry.load_edem_snapshot()
+def test_reference_snapshot_keeps_coverage_and_prefers_verified_rules():
+    snapshot = entry.load_reference_snapshot()
     today = date(2026, 12, 4)
     catalog = entry.entry_catalog("RU", today)
     assert len({rule.code for rule in snapshot.rules}) == len(catalog.records) == 201
