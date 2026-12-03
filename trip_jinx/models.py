@@ -1,15 +1,18 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     JSON,
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -86,3 +89,26 @@ class AssistantTurn(Base):
     message: Mapped[str] = mapped_column(Text)
     place: Mapped[dict | None] = mapped_column(JSON)
     reply: Mapped[dict] = mapped_column(JSON)
+
+
+class Trip(Base):
+    __tablename__ = "trips"
+    __table_args__ = (
+        CheckConstraint("status IN ('planned','completed')", name="trip_status"),
+        CheckConstraint("start_on <= end_on", name="trip_date_order"),
+        ForeignKeyConstraint(
+            ["account_id", "assistant_turn_id"],
+            ["assistant_turns.account_id", "assistant_turns.id"],
+            name="trip_assistant_turn_fk",
+        ),
+        UniqueConstraint("account_id", "assistant_turn_id", name="trip_assistant_turn"),
+    )
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    title: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(12))
+    start_on: Mapped[date | None] = mapped_column(Date)
+    end_on: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    assistant_turn_id: Mapped[str | None] = mapped_column(String(36))

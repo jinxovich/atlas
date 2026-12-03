@@ -1,6 +1,6 @@
 import {
   ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert,
-  Compass, Earth, Flag, IdCard, Layers3, LoaderCircle, LogOut, MapPin, Pencil, Plane,
+  Compass, Earth, Flag, IdCard, Layers3, LoaderCircle, LogOut, Luggage, MapPin, Pencil, Plane,
   Plus, Search, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -10,6 +10,8 @@ import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, ty
 import { EntryPanel } from "./EntryPanel";
 import type { DestinationRule, EntryGuide } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
+import { TripsPanel } from "./TripsPanel";
+import type { Trip } from "./trip";
 
 interface Owner {
   username: string;
@@ -23,7 +25,7 @@ const kinds = {
 };
 const allKinds = Object.keys(kinds) as Kind[];
 const noEntryRules: DestinationRule[] = [];
-type View = "places" | "journal" | "entry";
+type View = "places" | "journal" | "trips" | "entry";
 
 function Brand() {
   return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
@@ -106,6 +108,10 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   const [notice, setNotice] = useState("");
   const [searchError, setSearchError] = useState("");
   const [draft, setDraft] = useState<DraftVisit | null>(null);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [trips, setTrips] = useState<Trip[] | null>(null);
+  const [tripsError, setTripsError] = useState("");
+  const [tripsRefresh, setTripsRefresh] = useState(0);
   const loadVersion = useRef(0);
   const pickVersion = useRef(0);
   const sidePanel = useRef<HTMLElement>(null);
@@ -142,7 +148,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   useEffect(() => {
     const isEntry = view === "entry";
     const search = isEntry ? entryQuery.trim() : query;
-    if (view === "journal" || (isEntry && !search)) return;
+    if (view === "journal" || view === "trips" || (isEntry && !search)) return;
     const controller = new AbortController();
     setSearchError("");
     setPlaces([]);
@@ -175,6 +181,25 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
       .catch((error) => { if (!controller.signal.aborted) showError(error, setGuideError); });
     return () => controller.abort();
   }, [passport, view, guideRetry, showError]);
+
+  useEffect(() => {
+    if (view !== "trips" && !assistantOpen) return;
+    const controller = new AbortController();
+    setTripsError("");
+    api<Trip[]>("/trips", { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setTrips(result);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) showError(failure, setTripsError);
+    });
+    return () => controller.abort();
+  }, [assistantOpen, showError, tripsRefresh, view]);
+
+  function tripChanged(trip: Trip) {
+    setTrips((current) => current?.some(({ id }) => id === trip.id)
+      ? current.map((item) => item.id === trip.id ? trip : item)
+      : [trip, ...(current ?? [])]);
+    setTripsRefresh((value) => value + 1);
+  }
 
   function choose(place: Place, scrollToDetails = true) {
     ++pickVersion.current;
@@ -259,9 +284,16 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     setNotice("");
     resetSelection();
     if (next !== view) {
+      setAssistantOpen(false);
       sidePanel.current?.scrollTo(0, 0);
       if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo(0, 0);
     }
+  }
+
+  function showPlaceOnMap(id: string) {
+    if (view !== "places") switchView("places");
+    void pick(id, false);
+    if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function edit(visit: Visit) {
@@ -273,6 +305,8 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   const list = view === "journal"
     ? journal.entries.filter(({ place }) => kind === "all" || place.kind === kind).map(({ place }) => place)
     : places;
+  const savedTurns = new Set((trips ?? []).flatMap(({ assistant_turn_id: id }) => id ? [id] : []));
+  const assistantVisible = view === "places" || (view === "trips" && assistantOpen);
 
   return (
     <main className="dashboard">
@@ -281,6 +315,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
         <nav className="view-switch" aria-label="Разделы атласа">
           <button aria-pressed={view === "places"} onClick={() => switchView("places")}><Earth size={16} /> Карта</button>
           <button aria-pressed={view === "journal"} onClick={() => switchView("journal")}><CalendarDays size={16} /> Журнал</button>
+          <button aria-pressed={view === "trips"} onClick={() => switchView("trips")}><Luggage size={16} /> Поездки</button>
           <button aria-pressed={view === "entry"} onClick={() => switchView("entry")}><IdCard size={16} /> Въезд</button>
         </nav>
         <div className="account">
@@ -289,9 +324,11 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
         </div>
       </header>
 
-      <div className={view === "places" ? "workspace has-assistant" : "workspace"}>
-        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : "Места и визиты"}>
-          {showFlights && selected ? (
+      <div className={view === "trips" ? "workspace show-trips" : assistantVisible ? "workspace has-assistant" : "workspace"}>
+        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : "Места и визиты"}>
+          {view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
+            onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
+          : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
               onBack={() => setShowFlights(false)} showError={showError} />
           ) : view === "entry" ? <>
@@ -408,13 +445,11 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
           )}
           </>}
         </aside>
-        <AtlasMap journal={journal} selected={selected} onPick={pick}
+        <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
           flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
       </div>
-      <AssistantPanel visible={view === "places"} selected={selected} showError={showError} onPlace={(id) => {
-        void pick(id, false);
-        if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
-      }} />
+      <AssistantPanel visible={assistantVisible} open={assistantOpen} onOpenChange={setAssistantOpen}
+        selected={selected} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />
     </main>
   );
 }

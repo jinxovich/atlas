@@ -427,4 +427,7 @@ a { color: inherit; }
   .map-key { left: 9px; bottom: 29px; max-width: calc(100% - 66px); font-size: .68rem; }
   .map-credits { right: 9px; bottom: 7px; }
 }
+@media (max-width: 368px) {
+  .topbar .brand > span:last-child { display: none; }
+}
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
