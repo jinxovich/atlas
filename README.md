@@ -40,7 +40,7 @@ uv run uvicorn trip_jinx.main:app --env-file .env
 
 `TRAVELPAYOUTS_API_TOKEN` включает цены Aviasales в рублях, найденные в поисках за последние 48 часов. Токен задаётся в окружении FastAPI. В карточке показана цена одного билета, а ссылка Aviasales открывает поиск на те же даты с выбранным числом пассажиров. [Документация Aviasales Data API](https://support.travelpayouts.com/hc/en-us/articles/203956163-Aviasales-Data-API)
 
-Для Trip Supporter задай `OPENAI_API_KEY` в окружении FastAPI. `OPENAI_MODEL` по умолчанию равен `gpt-5.4-mini`. Чат передаёт модели сообщения, контекст выбранного места и результаты инструментов. История сохраняется в базе отдельно для каждого аккаунта. [Документация Responses API](https://developers.openai.com/api/docs/guides/function-calling)
+Для Trip Supporter задай `SELECTEL_API_KEY` в окружении FastAPI. `SELECTEL_MODEL` по умолчанию равен `deepseek/deepseek-v4.1-flash-1017`. Потоковые ответы и вызовы инструментов проходят через Selectel AI Router. Рассуждения отключены, веб-поиск запускается отдельным вызовом по необходимости. Если задан только `OPENAI_API_KEY`, чат использует OpenAI Responses API с `OPENAI_MODEL`. История сохраняется в базе отдельно для каждого аккаунта. [Документация Selectel AI Router](https://docs.selectel.ru/ai-router/)
 
 ## Выпуск
 

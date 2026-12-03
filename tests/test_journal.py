@@ -734,3 +734,153 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
     guest = TestClient(app)
     assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
     assert guest.get("/api/assistant").json() == {"enabled": True, "turns": []}
+
+
+def test_selectel_streams_tools_and_searches_only_on_demand(
+    app, flight_catalog, monkeypatch
+):
+    app.state.settings = replace(
+        app.state.settings, selectel_api_key="test-selectel", openai_api_key="other-key"
+    )
+    departure = (date.today() + timedelta(days=14)).isoformat()
+    query = "Стамбул официальный туристический портал"
+    transcript = []
+
+    def function_part(index, name, arguments, call_id):
+        return {
+            "index": index,
+            "id": call_id,
+            "type": "function",
+            "function": {"name": name, "arguments": arguments},
+        }
+
+    def stream(*choices):
+        return httpx.Response(
+            200,
+            text="".join(
+                "data: " + json.dumps({"choices": [{"index": 0, **choice}]}) + "\n\n"
+                for choice in choices
+            )
+            + "data: [DONE]\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    def mock_selectel(request):
+        assert request.url == "https://api.selectel.ru/aig/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer test-selectel"
+        body = json.loads(request.content)
+        assert body["model"] == "deepseek/deepseek-v4.1-flash-1017"
+        assert body["reasoning_effort"] == "off"
+        transcript.append(body)
+        if len(transcript) == 1:
+            assert body["stream"] is True and "plugins" not in body
+            assert {tool["function"]["name"] for tool in body["tools"]} >= {
+                "find_flights",
+                "show_itinerary",
+                "search_web",
+            }
+            assert (
+                json.loads(body["messages"][-1]["content"])["выбрано_на_карте"]["id"]
+                == "city:IST"
+            )
+            flights = json.dumps(
+                {
+                    "origin_iata": "JFK",
+                    "destination_id": None,
+                    "departure": departure,
+                    "return_on": None,
+                    "adults": 1,
+                }
+            )
+            return stream(
+                {
+                    "delta": {
+                        "tool_calls": [
+                            function_part(
+                                0, "find_flights", flights[:18], "call_flights"
+                            ),
+                            function_part(
+                                1,
+                                "search_web",
+                                json.dumps({"query": query}),
+                                "call_web",
+                            ),
+                        ]
+                    }
+                },
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {"index": 0, "function": {"arguments": flights[18:]}}
+                        ]
+                    }
+                },
+                {"delta": {}, "finish_reason": "tool_calls"},
+            )
+        if len(transcript) == 2:
+            assert body["plugins"] == [{"id": "web", "max_results": 2}]
+            assert body["messages"][-1]["content"] == query
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "Туристический портал города.",
+                                "annotations": [
+                                    {
+                                        "type": "url_citation",
+                                        "url_citation": {
+                                            "url": "https://visit.istanbul/",
+                                            "title": "Visit Istanbul",
+                                            "start_index": 0,
+                                            "end_index": 28,
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        assert len(transcript) == 3 and "plugins" not in body
+        flight, web = body["messages"][-2:]
+        assert flight["tool_call_id"] == "call_flights"
+        assert json.loads(flight["content"])["results"]["status"] == "unconfigured"
+        assert web["tool_call_id"] == "call_web"
+        assert (
+            json.loads(web["content"])["sources"][0]["url"] == "https://visit.istanbul/"
+        )
+        return stream(
+            {"delta": {"content": "Перелёты и источники готовы."}},
+            {"delta": {}, "finish_reason": "stop"},
+        )
+
+    def model_client(**kwargs):
+        return AsyncOpenAI(
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(mock_selectel)),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(assistant, "AsyncOpenAI", model_client)
+    client = TestClient(app)
+    assert log_in(client).status_code == 200
+    assert client.get("/api/assistant").json()["enabled"] is True
+    events = assistant_events(
+        client.post(
+            "/api/assistant",
+            json={
+                "id": str(uuid4()),
+                "message": "Найди рейс и официальный сайт города.",
+                "place_id": "city:IST",
+            },
+        )
+    )
+    assert any(event["type"] == "delta" for event in events)
+    reply = events[-1]["turn"]["reply"]
+    assert reply["text"] == "Перелёты и источники готовы."
+    assert reply["flights"][0]["origin"] == "JFK"
+    assert reply["citations"] == [
+        {"title": "Visit Istanbul", "url": "https://visit.istanbul/", "end": None}
+    ]

@@ -27,6 +27,10 @@ class AirportSearch(BaseModel):
     query: Annotated[str, Field(min_length=2, max_length=100)]
 
 
+class WebSearch(BaseModel):
+    query: Annotated[str, Field(min_length=2, max_length=240)]
+
+
 class FlightSearch(BaseModel):
     origin_iata: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
     destination_id: PlaceId | None
@@ -108,17 +112,32 @@ def _strip_text_limits(schema):
             _strip_text_limits(value)
 
 
-def _response_tool(name: str, schema: type[BaseModel], description: str) -> dict:
+def _function_definition(name: str, schema: type[BaseModel], description: str) -> dict:
     definition = pydantic_function_tool(schema, name=name, description=description)[
         "function"
     ]
     _strip_text_limits(definition["parameters"])
-    return {"type": "function", **definition}
+    return definition
 
 
-RESPONSE_TOOLS = [{"type": "web_search"}] + [
-    _response_tool(name, schema, description)
+FUNCTIONS = [
+    _function_definition(name, schema, description)
     for name, (schema, description) in TOOLS.items()
+]
+RESPONSE_TOOLS = [{"type": "web_search"}] + [
+    {"type": "function", **definition} for definition in FUNCTIONS
+]
+SELECTEL_TOOLS = [
+    {"type": "function", "function": definition}
+    for definition in [
+        *FUNCTIONS,
+        _function_definition(
+            "search_web",
+            WebSearch,
+            "Проверь изменчивые сведения по публичным источникам. Передавай один "
+            "короткий запрос по теме без персональных данных.",
+        ),
+    ]
 ]
 
 

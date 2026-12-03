@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, date, datetime
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -11,12 +11,20 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from openai import APIError, AsyncOpenAI
 from openai.types.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from .assistant_tools import RESPONSE_TOOLS, AssistantTools, FlightCard, Itinerary
+from .assistant_selectel import SELECTEL_BASE_URL, ChatRound, web_search
+from .assistant_tools import (
+    RESPONSE_TOOLS,
+    SELECTEL_TOOLS,
+    AssistantTools,
+    FlightCard,
+    Itinerary,
+    WebSearch,
+)
 from .auth import CurrentAccount
 from .db import Db
 from .journal import PlaceInfo, known_place
@@ -114,7 +122,7 @@ def recent_turns(db: Session, account_id: int, limit: int) -> list[Turn]:
 @router.get("", response_model=ChatHistory)
 def history(request: Request, db: Db, account: CurrentAccount):
     return ChatHistory(
-        enabled=bool(request.app.state.settings.openai_api_key),
+        enabled=request.app.state.settings.assistant_enabled,
         turns=recent_turns(db, account.id, HISTORY_LIMIT),
     )
 
@@ -233,13 +241,31 @@ TOOL_STATUS = {
     "find_flights": "Проверяю перелёты в Aviasales…",
     "find_places": "Ищу места в атласе…",
     "show_itinerary": "Собираю маршрут…",
+    "search_web": "Проверяю источники…",
 }
 
 
-async def generate(
-    tools: AssistantTools,
-    messages: list,
-    finish,
+type FinishTurn = Callable[[Reply], Awaitable[Turn]]
+
+
+async def complete_reply(
+    tools: AssistantTools, text: str, citations: list[Citation], finish: FinishTurn
+) -> str:
+    if not text.strip() and not (tools.itinerary or tools.flights):
+        raise IncompleteReply
+    turn = await finish(
+        Reply(
+            text=text,
+            citations=citations,
+            flights=tools.flights,
+            itinerary=tools.itinerary,
+        )
+    )
+    return event("done", turn=turn.model_dump(mode="json"))
+
+
+async def generate_openai(
+    tools: AssistantTools, messages: list, finish: FinishTurn
 ) -> AsyncIterator[str]:
     consulted: dict[str, Citation] = {}
     async with AsyncOpenAI(
@@ -286,16 +312,9 @@ async def generate(
                             consulted[citation.url] = citation
             if not calls:
                 text, inline = reply_text(response)
-                if not text.strip() and not (tools.itinerary or tools.flights):
-                    raise IncompleteReply
-                reply = Reply(
-                    text=text,
-                    citations=inline or list(consulted.values())[:6],
-                    flights=tools.flights,
-                    itinerary=tools.itinerary,
+                yield await complete_reply(
+                    tools, text, inline or list(consulted.values())[:6], finish
                 )
-                turn = await finish(reply)
-                yield event("done", turn=turn.model_dump(mode="json"))
                 return
 
             messages.extend(response.output)
@@ -314,6 +333,114 @@ async def generate(
     raise IncompleteReply
 
 
+async def selectel_search(
+    client: AsyncOpenAI, model: str, query: str
+) -> tuple[dict, list[Citation]]:
+    try:
+        answer = await web_search(client, model, query)
+    except APIError as error:
+        logger.warning("Trip Supporter web search failed: %s", type(error).__name__)
+        return {"error": "Веб-поиск временно недоступен."}, []
+    if answer is None:
+        return {"error": "Веб-поиск не вернул ответ."}, []
+    sources = {}
+    for annotation in answer.annotations or ():
+        if annotation.type == "url_citation":
+            reference = annotation.url_citation
+            source = cite(reference.url, reference.title)
+            if source:
+                sources[source.url] = source
+    citations = list(sources.values())
+    if not citations:
+        return {"error": "Веб-поиск не вернул проверяемых источников."}, []
+    return {
+        "text": answer.content or "",
+        "sources": [source.model_dump(mode="json") for source in citations],
+    }, citations
+
+
+async def generate_selectel(
+    tools: AssistantTools, messages: list, finish: FinishTurn
+) -> AsyncIterator[str]:
+    instructions = (
+        f"{INSTRUCTIONS}\nСегодня {date.today().isoformat()}.\n"
+        "Для веб-поиска используй search_web, когда пользователь просит проверить "
+        "актуальные сведения или нужны источники для конкретного факта. Простые вопросы, "
+        "уточнения и поиск перелётов выполняй по данным карты и инструментов атласа. "
+        "Доступен один поисковый запрос на сообщение. Приложение само покажет ссылки "
+        "из найденных источников."
+    )
+    messages = [{"role": "system", "content": instructions}, *messages]
+    model = tools.settings.selectel_model
+    searched = False
+    citations: list[Citation] = []
+    async with AsyncOpenAI(
+        api_key=tools.settings.selectel_api_key,
+        base_url=SELECTEL_BASE_URL,
+        timeout=30,
+        max_retries=0,
+    ) as client:
+        for _ in range(7):
+            reply = ChatRound()
+            async for text in reply.stream(client, model, messages, SELECTEL_TOOLS):
+                yield event("delta", text=text)
+            text = "".join(reply.text)
+            if not reply.calls and reply.finish_reason == "stop":
+                yield await complete_reply(tools, text, citations, finish)
+                return
+            calls = list(reply.calls.values())
+            if (
+                reply.finish_reason != "tool_calls"
+                or not calls
+                or any(not call.id or not call.name for call in calls)
+            ):
+                raise IncompleteReply
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": text or None,
+                    "tool_calls": [call.model_input() for call in calls],
+                }
+            )
+            for call in calls:
+                yield event("status", text=TOOL_STATUS.get(call.name, "Готовлю ответ…"))
+                if call.name != "search_web":
+                    result = await run_in_threadpool(
+                        tools.execute, call.name, call.arguments
+                    )
+                elif searched:
+                    result = {"error": "Веб-поиск для этого сообщения уже выполнен."}
+                else:
+                    try:
+                        query = WebSearch.model_validate_json(
+                            call.arguments
+                        ).query.strip()
+                    except ValidationError:
+                        query = ""
+                    if not query:
+                        result = {"error": "Уточни запрос для поиска."}
+                    else:
+                        searched = True
+                        result, citations = await selectel_search(client, model, query)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": json.dumps(result, ensure_ascii=False),
+                    }
+                )
+    raise IncompleteReply
+
+
+async def generate(
+    tools: AssistantTools, messages: list, finish: FinishTurn
+) -> AsyncIterator[str]:
+    provider = generate_selectel if tools.settings.selectel_api_key else generate_openai
+    async for update in provider(tools, messages, finish):
+        yield update
+
+
 @router.post("")
 def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount):
     state = request.app.state
@@ -329,8 +456,8 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
     message = payload.message.strip()
     if not message:
         raise HTTPException(422, "Напиши сообщение.")
-    if not state.settings.openai_api_key:
-        raise HTTPException(503, "Для работы чата нужно подключить OpenAI.")
+    if not state.settings.assistant_enabled:
+        raise HTTPException(503, "Для работы чата нужно подключить модель.")
     place = (
         PlaceInfo.model_validate(known_place(db, payload.place_id))
         if payload.place_id
