@@ -295,10 +295,9 @@ a { color: inherit; }
 .flight-offer { padding: 12px 0; border-bottom: 1px solid var(--rule); }
 .flight-offer-heading, .flight-offer-times { display: flex; justify-content: space-between; gap: 8px; }
 .flight-offer-heading strong:first-child { display: inline-flex; align-items: center; gap: 5px; }
-.flight-offer-times { margin-top: 3px; font-size: .78rem; }
-.flight-offer p, .flight-offer details { color: var(--muted); font-size: .76rem; margin: 7px 0 0; }
-.flight-offer details ul { list-style: none; padding: 0 0 0 8px; margin: 7px 0 0; }
-.flight-offer .light-button { margin-top: 6px; }
+.flight-offer-times { flex-wrap: wrap; margin-top: 3px; font-size: .78rem; }
+.flight-offer p { color: var(--muted); font-size: .76rem; margin: 7px 0 0; }
+.flight-price-link { margin-top: 4px; }
 .flight-alternatives { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .flight-alternatives .field-label { flex-basis: 100%; }
 .flight-alternatives a { display: inline-flex; gap: 3px; align-items: center; font-size: .79rem; padding: 6px 0; }
