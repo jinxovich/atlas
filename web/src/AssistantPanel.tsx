@@ -1,10 +1,11 @@
 import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, placeName, type Place } from "./api";
-import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply } from "./assistantApi";
+import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
 import { AssistantMarkdown, externalUrl } from "./AssistantMarkdown";
+import { AssistantMetrics } from "./AssistantMetrics";
 import type { Trip } from "./trip";
 import "./AssistantPanel.css";
 
@@ -77,6 +78,7 @@ function Answer({ turnId, reply, onPlace, saved, showError, onTripChange }: {
   onTripChange: Props["onTripChange"];
 }) {
   return <div className="assistant-answer">
+    {reply.metrics && <AssistantMetrics metrics={reply.metrics} />}
     <ReplyText text={reply.text} citations={reply.citations} />
     {reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
       <h3>{flight.origin} → {flight.destination}</h3>
@@ -109,7 +111,8 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
   const [refresh, setRefresh] = useState(0);
   const [message, setMessage] = useState("");
   const [ignored, setIgnored] = useState<Place | null>(null);
-  const [pending, setPending] = useState<{ text: string; place: Place | null } | null>(null);
+  const [pending, setPending] = useState<{ text: string; place: Place | null; startedAt: number } | null>(null);
+  const [metrics, setMetrics] = useState<ReplyMetrics | null>(null);
   const [status, setStatus] = useState("");
   const [draftReply, setDraftReply] = useState("");
   const launcher = useRef<HTMLButtonElement>(null);
@@ -183,13 +186,16 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
     setLoadError("");
     setMessage("");
     setDraftReply("");
+    setMetrics(null);
     setStatus("Готовлю ответ…");
-    setPending({ text, place });
+    setPending({ text, place, startedAt: performance.now() });
     try {
       const turn = await sendMessage(outgoing, controller.signal, (update) => {
         if (update.type === "status") {
           setDraftReply("");
           setStatus(update.text);
+        } else if (update.type === "metrics") {
+          setMetrics(update.metrics);
         } else {
           setDraftReply((current) => current + update.text);
           setStatus("");
@@ -258,7 +264,7 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
       </article>)}
       {pending && <div className="assistant-turn">
         <UserMessage text={pending.text} place={pending.place} />
-        {status && <p className="assistant-progress" role="status"><LoaderCircle size={15} className="spin" />{status}</p>}
+        <AssistantMetrics metrics={metrics} startedAt={pending.startedAt} status={status} />
         {draftReply && <div aria-live="off"><AssistantMarkdown text={draftReply} /></div>}
       </div>}
     </div>

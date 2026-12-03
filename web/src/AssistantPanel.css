@@ -90,6 +90,14 @@
 
 .assistant-user .assistant-meta { margin-bottom: 3px; }
 .assistant-progress { font-size: .85rem; }
+.assistant-metrics { color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.assistant-metrics-running { display: grid; gap: 5px; padding: 8px 10px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
+.assistant-metrics summary { cursor: pointer; }
+.assistant-metric-values { display: inline-flex; flex-wrap: wrap; column-gap: 12px; row-gap: 2px; }
+.assistant-metric-values b { margin-inline-start: 2px; color: var(--text); font-weight: 600; }
+.assistant-token-detail { margin-top: 5px; }
+.assistant-tool-list { display: grid; gap: 3px; list-style: none; margin: 5px 0 0; padding: 0; }
+.assistant-tool-list li { display: flex; justify-content: space-between; gap: 8px; }
 
 .assistant-answer {
   display: grid;

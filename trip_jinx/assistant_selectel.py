@@ -2,7 +2,10 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletionMessage
+from openai.types import CompletionUsage
+from openai.types.chat import ChatCompletion
+
+from .assistant_metrics import TokenUsage
 
 SELECTEL_BASE_URL = "https://api.selectel.ru/aig/v1"
 
@@ -26,6 +29,7 @@ class ChatRound:
     calls: dict[int, ToolCall] = field(default_factory=dict)
     text: list[str] = field(default_factory=list)
     finish_reason: str | None = None
+    usage: CompletionUsage | None = None
 
     async def stream(
         self, client: AsyncOpenAI, model: str, messages: list, schemas: list[dict]
@@ -36,10 +40,13 @@ class ChatRound:
             tools=schemas,
             max_tokens=4600,
             stream=True,
+            stream_options={"include_usage": True},
             extra_body={"reasoning_effort": "off"},
         )
         async with stream:
             async for chunk in stream:
+                if chunk.usage is not None:
+                    self.usage = chunk.usage
                 if not chunk.choices:
                     continue
                 choice = chunk.choices[0]
@@ -59,10 +66,18 @@ class ChatRound:
                         call.arguments += part.function.arguments or ""
 
 
-async def web_search(
-    client: AsyncOpenAI, model: str, query: str
-) -> ChatCompletionMessage | None:
-    result = await client.chat.completions.create(
+def chat_tokens(usage: CompletionUsage | None) -> TokenUsage | None:
+    if usage is None:
+        return None
+    return TokenUsage(
+        input_tokens=usage.prompt_tokens,
+        output_tokens=usage.completion_tokens,
+        total_tokens=usage.total_tokens,
+    )
+
+
+async def web_search(client: AsyncOpenAI, model: str, query: str) -> ChatCompletion:
+    return await client.chat.completions.create(
         model=model,
         messages=[
             {
@@ -81,4 +96,3 @@ async def web_search(
             "plugins": [{"id": "web", "max_results": 2}],
         },
     )
-    return result.choices[0].message if result.choices else None
