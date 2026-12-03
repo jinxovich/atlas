@@ -1,11 +1,13 @@
 import {
   ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert,
-  Compass, Earth, Flag, Layers3, LoaderCircle, LogOut, MapPin, Pencil, Plane,
+  Compass, Earth, Flag, IdCard, Layers3, LoaderCircle, LogOut, MapPin, Pencil, Plane,
   Plus, Search, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AtlasMap } from "./AtlasMap";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
+import { EntryPanel } from "./EntryPanel";
+import type { DestinationRule, EntryGuide } from "./entry";
 
 interface Owner {
   username: string;
@@ -18,6 +20,8 @@ const kinds = {
   airport: { label: "Аэропорты", singular: "Аэропорт", icon: Plane },
 };
 const allKinds = Object.keys(kinds) as Kind[];
+const noEntryRules: DestinationRule[] = [];
+type View = "places" | "journal" | "entry";
 
 function Brand() {
   return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
@@ -48,11 +52,9 @@ function Login({ onLogin }: { onLogin: (owner: Owner) => void }) {
   }
   return (
     <main className="login-layout">
-      <div className="login-lines" aria-hidden="true"><div /><div /><div /></div>
       <div className="login-card">
         <Brand />
         <h1>Личный атлас</h1>
-        <p>Войди, чтобы открыть свою карту путешествий.</p>
         <form onSubmit={submit}>
           <label>Логин<input name="username" autoComplete="username" required maxLength={80} /></label>
           <label>Пароль<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
@@ -85,9 +87,14 @@ interface DraftVisit { id: string; date: string; isNew: boolean }
 
 function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }) {
   const [journal, setJournal] = useState(emptyJournal);
-  const [view, setView] = useState<"places" | "journal">("places");
+  const [view, setView] = useState<View>("places");
   const [kind, setKind] = useState<Kind | "all">("all");
   const [query, setQuery] = useState("");
+  const [entryQuery, setEntryQuery] = useState("");
+  const [passport, setPassport] = useState("RU");
+  const [guide, setGuide] = useState<EntryGuide | null>(null);
+  const [guideError, setGuideError] = useState("");
+  const [guideRetry, setGuideRetry] = useState(0);
   const [places, setPlaces] = useState<Place[]>([]);
   const [selected, setSelected] = useState<Place | null>(null);
   const [loading, setLoading] = useState(false);
@@ -129,23 +136,39 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   }, [reload]);
 
   useEffect(() => {
-    if (view !== "places") return;
+    const isEntry = view === "entry";
+    const search = isEntry ? entryQuery.trim() : query;
+    if (view === "journal" || (isEntry && !search)) return;
     const controller = new AbortController();
     setSearchError("");
+    setPlaces([]);
     setLoading(true);
     const timeout = window.setTimeout(async () => {
-      const params = new URLSearchParams({ q: query, limit: "24" });
-      if (kind !== "all") params.set("kind", kind);
+      const params = new URLSearchParams({ q: search, limit: "24" });
+      if (isEntry) params.set("kind", "country");
+      else if (kind !== "all") params.set("kind", kind);
       try {
-        setPlaces(await api<Place[]>("/places?" + params.toString(), { signal: controller.signal }));
+        const found = await api<Place[]>("/places?" + params.toString(), { signal: controller.signal });
+        if (!controller.signal.aborted) setPlaces(found);
       } catch (error) {
         if (!controller.signal.aborted) showError(error, setSearchError);
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
-    }, query ? 160 : 0);
+    }, search ? 160 : 0);
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [kind, query, view, showError]);
+  }, [kind, query, entryQuery, view, showError]);
+
+  useEffect(() => {
+    if (view !== "entry") return;
+    const controller = new AbortController();
+    setGuide(null);
+    setGuideError("");
+    api<EntryGuide>("/entry?passport=" + encodeURIComponent(passport), { signal: controller.signal })
+      .then((next) => { if (!controller.signal.aborted) setGuide(next); })
+      .catch((error) => { if (!controller.signal.aborted) showError(error, setGuideError); });
+    return () => controller.abort();
+  }, [passport, view, guideRetry, showError]);
 
   function choose(place: Place) {
     ++pickVersion.current;
@@ -214,10 +237,15 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     }
   }
 
-  function switchView(next: "places" | "journal") {
+  function switchView(next: View) {
     setView(next);
     setKind("all");
+    setNotice("");
     resetSelection();
+    if (next !== view) {
+      sidePanel.current?.scrollTo(0, 0);
+      if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo(0, 0);
+    }
   }
 
   function edit(visit: Visit) {
@@ -234,32 +262,37 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     <main className="dashboard">
       <header className="topbar">
         <Brand />
-        <div className="view-switch" role="group" aria-label="Раздел">
+        <nav className="view-switch" aria-label="Разделы атласа">
           <button aria-pressed={view === "places"} onClick={() => switchView("places")}><Earth size={16} /> Карта</button>
           <button aria-pressed={view === "journal"} onClick={() => switchView("journal")}><CalendarDays size={16} /> Журнал</button>
-        </div>
+          <button aria-pressed={view === "entry"} onClick={() => switchView("entry")}><IdCard size={16} /> Въезд</button>
+        </nav>
         <div className="account">
-          <span title={owner.username} className="avatar">{owner.username.slice(0, 1).toUpperCase()}</span>
+          <span className="owner">{owner.username}</span>
           <button type="button" className="icon-button" aria-label="Выйти" onClick={signOut} disabled={pending}><LogOut size={18} /></button>
         </div>
       </header>
 
       <div className="workspace">
-        <aside ref={sidePanel} className="side-panel" aria-label="Места и визиты">
+        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : "Места и визиты"}>
+          {view === "entry" ? <>
+            {notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
+            <EntryPanel passport={passport} onPassport={(value) => {
+              setGuide(null); setGuideError(""); setPassport(value);
+            }} guide={guide} guideError={guideError} onRetry={() => setGuideRetry((version) => version + 1)}
+              selected={selected} onChoose={choose} onBack={resetSelection} query={entryQuery} onQuery={setEntryQuery}
+              results={places} searching={loading} searchError={searchError} />
+          </> : <>
           <div className="panel-head">
-            <h1>Мой атлас</h1>
+            <h1>{view === "journal" ? "Журнал" : "Мой атлас"}</h1>
             <div className="stats" aria-label="Посещённые места">
-              {allKinds.map((category) => {
-                const Icon = kinds[category].icon;
-                return (
-                  <button className="stat" key={category} onClick={() => {
-                    setView("journal"); setKind(category); resetSelection();
-                  }}>
-                    <Icon size={16} />
-                    <strong>{journal.counts[category]}</strong><span>{kinds[category].label}</span>
-                  </button>
-                );
-              })}
+              {allKinds.map((category) => (
+                <button className="stat" key={category}
+                  aria-pressed={view === "journal" && kind === category}
+                  onClick={() => { setView("journal"); setKind(category); resetSelection(); }}>
+                  <strong>{journal.counts[category]}</strong><span>{kinds[category].label}</span>
+                </button>
+              ))}
             </div>
           </div>
 
@@ -351,8 +384,10 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
                 ) : !searchError && <p className="empty">{view === "journal" ? "Отметки этого типа появятся здесь." : "Подходящих мест нет."}</p>}
             </div>
           )}
+          </>}
         </aside>
-        <AtlasMap journal={journal} selected={selected} onPick={pick} />
+        <AtlasMap journal={journal} selected={selected} onPick={pick}
+          entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
       </div>
     </main>
   );
