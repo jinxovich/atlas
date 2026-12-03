@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     String,
     Text,
 )
@@ -22,6 +23,7 @@ class Place(Base):
         CheckConstraint(
             "kind IN ('country','region','city','airport')", name="place_kind"
         ),
+        Index("ix_places_kind_coordinates", "kind", "latitude", "longitude"),
     )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
