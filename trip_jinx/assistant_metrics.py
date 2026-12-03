@@ -27,7 +27,8 @@ class ReplyMetrics(BaseModel):
 
 
 class AnswerMetrics:
-    def __init__(self) -> None:
+    def __init__(self, stream_updates: bool) -> None:
+        self.stream_updates = stream_updates
         self.started = monotonic()
         self.tokens: TokenUsage | None = None
         self.partial_tokens = False

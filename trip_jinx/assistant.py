@@ -85,6 +85,7 @@ class ChatMessage(BaseModel):
     message: Annotated[str, Field(min_length=1, max_length=3000)]
     place_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     conversation_id: UUID | None = None
+    stream_metrics: bool = False
 
 
 class Citation(BaseModel):
@@ -275,7 +276,11 @@ def event(kind: str, **data) -> str:
 
 
 def metrics_event(metrics: AnswerMetrics) -> str:
-    return event("metrics", metrics=metrics.snapshot().model_dump(mode="json"))
+    return (
+        event("metrics", metrics=metrics.snapshot().model_dump(mode="json"))
+        if metrics.stream_updates
+        else ""
+    )
 
 
 def cite(url: str, title: str, end: int | None = None) -> Citation | None:
@@ -647,7 +652,7 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
         state.assistant_busy.add(account_id)
         try:
             async with asyncio.timeout(90):
-                metrics = AnswerMetrics()
+                metrics = AnswerMetrics(stream_updates=payload.stream_metrics)
                 yield event("status", text="Готовлю ответ…")
                 tools = AssistantTools(state.engine, state.settings, place)
                 async for update in generate(

@@ -718,6 +718,7 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
         "Собираю маршрут…",
     }
     assert events[-1]["type"] == "done"
+    assert not any(item["type"] == "metrics" for item in events)
     turn = events[-1]["turn"]
     assert turn["place"]["id"] == "city:IST"
     assert turn["reply"]["text"] == reply
@@ -916,6 +917,7 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
                 "id": str(uuid4()),
                 "message": "Найди рейс и официальный сайт города.",
                 "place_id": "city:IST",
+                "stream_metrics": True,
             },
         )
     )
