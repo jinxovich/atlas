@@ -81,7 +81,7 @@ export async function sendMessage(
 ): Promise<Turn> {
   const response = await apiResponse("/assistant", {
     method: "POST",
-    body: JSON.stringify(message),
+    body: JSON.stringify({ ...message, stream_metrics: true }),
     headers: { Accept: "text/event-stream" },
     signal,
   });
@@ -100,7 +100,7 @@ export async function sendMessage(
         const update: ChatEvent = JSON.parse(event.slice(6));
         if (update.type === "done") return update.turn;
         if (update.type === "error") throw new Error(update.text);
-        onProgress(update);
+        if (update.type === "status" || update.type === "delta" || update.type === "metrics") onProgress(update);
       }
       if (done) throw new Error("Ответ прервался. Попробуй отправить ещё раз.");
     }
