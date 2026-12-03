@@ -93,6 +93,21 @@ def known_place(db: Session, place_id: str) -> Place:
     return place
 
 
+def match_places(statement, query: str):
+    words = normalize(query).split()[:8]
+    for word in words:
+        statement = statement.where(Place.search_text.contains(word, autoescape=True))
+    if words:
+        phrase = " ".join(words)
+        similarity = case(
+            (Place.code == phrase.upper(), 0),
+            (Place.search_text.startswith(phrase + " ", autoescape=True), 1),
+            else_=2,
+        )
+        statement = statement.order_by(similarity)
+    return statement.order_by(Place.importance.desc(), Place.name, Place.id)
+
+
 @router.get("/places", response_model=list[PlaceInfo])
 def places(
     db: Db,
@@ -106,21 +121,7 @@ def places(
         statement = statement.where(Place.kind.in_(kind))
     if country:
         statement = statement.where(Place.country_id == country)
-    words = normalize(q).split()[:8]
-    for word in words:
-        statement = statement.where(Place.search_text.contains(word, autoescape=True))
-    if words:
-        phrase = " ".join(words)
-        similarity = case(
-            (Place.code == phrase.upper(), 0),
-            (Place.search_text.startswith(phrase + " ", autoescape=True), 1),
-            else_=2,
-        )
-        statement = statement.order_by(similarity)
-    statement = statement.order_by(Place.importance.desc(), Place.name, Place.id).limit(
-        limit
-    )
-    return list(db.scalars(statement))
+    return list(db.scalars(match_places(statement, q).limit(limit)))
 
 
 @router.get("/places/cities", response_model=list[PlaceInfo])

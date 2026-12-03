@@ -1,5 +1,9 @@
+import json
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from io import BytesIO
 from secrets import token_urlsafe
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -9,7 +13,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from trip_jinx import entry
+from trip_jinx import entry, flight_search
 from trip_jinx.auth import COOKIE, password_hasher, token_hash
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
@@ -92,6 +96,142 @@ def log_in(client, username="jinx", password=PASSWORD):
     return client.post(
         "/api/auth/login", json={"username": username, "password": password}
     )
+
+
+@pytest.fixture
+def flight_catalog(app):
+    with Session(app.state.engine) as db:
+        new_york = db.get(Place, "city:NYC")
+        new_york.latitude, new_york.longitude = 40.71, -74.01
+        istanbul = place("city:IST", "city", "Стамбул", country="country:TUR")
+        istanbul.latitude, istanbul.longitude, istanbul.importance = (
+            41.01,
+            28.95,
+            10_000_000,
+        )
+        jfk = place(
+            "airport:JFK",
+            "airport",
+            "John F Kennedy Airport",
+            country="country:USA",
+            code="JFK",
+        )
+        jfk.latitude, jfk.longitude, jfk.scheduled_iata = 40.64, -73.78, "JFK"
+        ist = db.get(Place, "airport:IST")
+        ist.latitude, ist.longitude, ist.scheduled_iata = 41.22, 28.75, "IST"
+        ist.importance = 250000
+        saw = place(
+            "airport:SAW", "airport", "Sabihа Gökçen", country="country:TUR", code="SAW"
+        )
+        saw.latitude, saw.longitude, saw.scheduled_iata = 40.90, 29.31, "SAW"
+        outside = place(
+            "airport:ABC",
+            "airport",
+            "Remote airport",
+            country="country:TUR",
+            code="ABC",
+        )
+        outside.latitude, outside.longitude, outside.scheduled_iata = 39, 42, "ABC"
+        db.add_all([istanbul, jfk, saw, outside])
+        db.commit()
+    return app
+
+
+def test_flights_resolve_city_and_country_and_prepare_search_links(flight_catalog):
+    departure = date.today() + timedelta(days=14)
+    with TestClient(flight_catalog) as client:
+        assert client.get("/api/flights/destinations/country:TUR").status_code == 401
+        assert log_in(client).status_code == 200
+        from_city = client.get("/api/flights/airports", params={"q": "Нью-Йорк"}).json()
+        assert [item["code"] for item in from_city] == ["JFK"]
+        city = client.get("/api/flights/destinations/city:IST").json()
+        assert [item["code"] for item in city["airports"]] == ["IST", "SAW"]
+        assert 0 < city["airports"][0]["distance_km"] < 100
+        country = client.get("/api/flights/destinations/country:TUR").json()
+        assert [item["code"] for item in country["airports"]] == ["IST", "ABC", "SAW"]
+        assert not country["provider_enabled"]
+
+        payload = {
+            "origin_id": "airport:JFK",
+            "destination_id": "city:IST",
+            "departure": departure.isoformat(),
+            "adults": 2,
+        }
+        response = client.post("/api/flights/search", json=payload).json()
+        assert response["status"] == "unconfigured"
+        assert response["offers"] == []
+        assert (
+            response["alternatives"][0]["url"]
+            == f"https://www.aviasales.ru/search/JFK{departure:%d%m}IST2"
+        )
+        assert (
+            client.post(
+                "/api/flights/search", json={**payload, "airport_id": "airport:ABC"}
+            ).status_code
+            == 422
+        )
+
+
+def test_flights_search_formats_provider_request_and_filters_results(
+    flight_catalog, monkeypatch
+):
+    settings = flight_catalog.state.settings
+    flight_catalog.state.settings = replace(settings, serpapi_api_key="test-key")
+    departure = date.today() + timedelta(days=14)
+    return_date = departure + timedelta(days=7)
+    requests = []
+    offer = {
+        "price": 48000,
+        "total_duration": 565,
+        "departure_token": "fixture-outbound",
+        "flights": [
+            {
+                "departure_airport": {"id": "JFK", "time": f"{departure} 10:00"},
+                "arrival_airport": {"id": "IST", "time": f"{departure} 19:25"},
+                "airline": "Test Carrier",
+                "flight_number": "TC 10",
+            }
+        ],
+    }
+
+    def provider(url, *, timeout):
+        requests.append(parse_qs(urlsplit(url).query))
+        return BytesIO(
+            json.dumps(
+                {
+                    "best_flights": [offer, {"price": 20}],
+                    "other_flights": [{**offer, "price": 64000}],
+                    "search_metadata": {
+                        "google_flights_url": "https://www.google.com/travel/flights"
+                    },
+                }
+            ).encode()
+        )
+
+    monkeypatch.setattr(flight_search, "urlopen", provider)
+    with TestClient(flight_catalog) as client:
+        assert log_in(client).status_code == 200
+        payload = {
+            "origin_id": "airport:JFK",
+            "destination_id": "city:IST",
+            "departure": departure.isoformat(),
+            "return_on": return_date.isoformat(),
+        }
+        response = client.post("/api/flights/search", json=payload).json()
+        assert response["status"] == "offers"
+        assert [offer["price"] for offer in response["offers"]] == [48000, 64000]
+        assert response["offers"][0]["flights"][0]["departure_airport"]["id"] == "JFK"
+        assert requests[0]["arrival_id"] == ["IST,SAW"]
+        assert requests[0]["return_date"] == [return_date.isoformat()]
+        assert requests[0]["type"] == ["1"]
+        token = response["offers"][0]["departure_token"]
+        assert (
+            client.post(
+                "/api/flights/search", json={**payload, "departure_token": token}
+            ).status_code
+            == 200
+        )
+        assert requests[1]["departure_token"] == [token]
 
 
 def test_city_layer_picks_cities_in_bounds_and_crosses_the_dateline(app):
