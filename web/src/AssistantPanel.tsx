@@ -1,16 +1,21 @@
-import { ArrowDown, ArrowUp, ExternalLink, LoaderCircle, MapPin, MessageCircle, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, placeName, type Place } from "./api";
 import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
-import { StopPhoto } from "./StopPhoto";
+import { ItineraryDays } from "./ItineraryDays";
+import type { Trip } from "./trip";
 import "./AssistantPanel.css";
 
 interface Props {
   visible: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   selected: Place | null;
   showError: (error: unknown, display: (message: string) => void) => void;
   onPlace: (id: string) => void;
+  savedTurns: ReadonlySet<string>;
+  onTripChange: (trip: Trip) => void;
 }
 
 const russianDate = new Intl.DateTimeFormat("ru", {
@@ -43,7 +48,42 @@ function ReplyText({ text, citations }: Pick<Reply, "text" | "citations">) {
   </>;
 }
 
-function Answer({ turnId, reply, onPlace }: { turnId: string; reply: Reply; onPlace: (id: string) => void }) {
+function SaveTrip({ turnId, saved, showError, onTripChange }: {
+  turnId: string;
+  saved: boolean;
+  showError: Props["showError"];
+  onTripChange: Props["onTripChange"];
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function save() {
+    setSaving(true);
+    setError("");
+    try {
+      onTripChange(await api<Trip>(`/trips/from-assistant/${turnId}`, { method: "PUT" }));
+    } catch (failure) {
+      showError(failure, setError);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <div className="assistant-save">
+    {saved ? <span className="assistant-meta" role="status"><Check size={15} /> Сохранено в поездках</span> :
+      <button className="light-button" type="button" onClick={save} disabled={saving}>
+        {saving ? <LoaderCircle size={16} className="spin" /> : <Luggage size={16} />} Сохранить в поездки
+      </button>}
+    {error && <p className="assistant-error" role="alert">{error}</p>}
+  </div>;
+}
+
+function Answer({ turnId, reply, onPlace, saved, showError, onTripChange }: {
+  turnId: string;
+  reply: Reply;
+  onPlace: Props["onPlace"];
+  saved: boolean;
+  showError: Props["showError"];
+  onTripChange: Props["onTripChange"];
+}) {
   return <div className="assistant-answer">
     <ReplyText text={reply.text} citations={reply.citations} />
     {reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
@@ -57,20 +97,8 @@ function Answer({ turnId, reply, onPlace }: { turnId: string; reply: Reply; onPl
     </section>)}
     {reply.itinerary && <section className="assistant-artifact">
       <h3>{reply.itinerary.title}</h3>
-      <ol className="assistant-days">
-        {reply.itinerary.days.map((day, dayIndex) => <li key={dayIndex}>
-          <h4>День {dayIndex + 1} · {day.title}</h4>
-          <ul>{day.stops.map((stop, stopIndex) => <li key={stopIndex}>
-            <strong>{stop.name}</strong>
-            <p>{stop.detail}</p>
-            {(stop.photo_title || stop.place_id) && <StopPhoto turnId={turnId}
-              dayIndex={dayIndex} stopIndex={stopIndex} name={stop.name} />}
-            {stop.place_id && <button className="assistant-map-link" type="button" onClick={() => onPlace(stop.place_id!)}>
-              <MapPin size={14} /> На карте
-            </button>}
-          </li>)}</ul>
-        </li>)}
-      </ol>
+      <ItineraryDays itinerary={reply.itinerary} turnId={turnId} onPlace={onPlace} />
+      <SaveTrip turnId={turnId} saved={saved} showError={showError} onTripChange={onTripChange} />
     </section>}
   </div>;
 }
@@ -82,8 +110,7 @@ function UserMessage({ text, place }: { text: string; place: Place | null }) {
   </div>;
 }
 
-export function AssistantPanel({ visible, selected, showError, onPlace }: Props) {
-  const [open, setOpen] = useState(false);
+export function AssistantPanel({ visible, open, onOpenChange, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
   const [history, setHistory] = useState<ChatHistory | null>(null);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -138,7 +165,7 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
   }, [message, open, visible]);
 
   function close() {
-    setOpen(false);
+    onOpenChange(false);
     requestAnimationFrame(() => launcher.current?.focus());
   }
 
@@ -203,7 +230,7 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
 
   if (!open) return <button type="button" className="assistant-launch" aria-label="Trip Supporter" ref={launcher} onClick={() => {
     follow.current = true;
-    setOpen(true);
+    onOpenChange(true);
   }}>
     <MessageCircle size={18} aria-hidden="true" /><span>Trip Supporter</span>
   </button>;
@@ -234,7 +261,8 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
       </p>}
       {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
         <UserMessage text={turn.message} place={turn.place} />
-        <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} />
+        <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} saved={savedTurns.has(turn.id)}
+          showError={showError} onTripChange={onTripChange} />
       </article>)}
       {pending && <div className="assistant-turn">
         <UserMessage text={pending.text} place={pending.place} />

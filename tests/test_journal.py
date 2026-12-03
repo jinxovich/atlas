@@ -1016,3 +1016,85 @@ def test_itinerary_photos_use_raster_credits_and_are_private(app, monkeypatch):
     assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
     assert guest.get(endpoint + "/0").status_code == 404
     place_photos.article_photo.cache_clear()
+
+
+def test_trips_keep_saved_itineraries_and_status_per_account(app):
+    turn_id = str(uuid4())
+    itinerary = {
+        "title": "Нью-Йорк",
+        "days": [
+            {
+                "title": "Манхэттен",
+                "stops": [
+                    {
+                        "name": "Центральный парк",
+                        "detail": "Утренняя прогулка.",
+                        "place_id": "city:NYC",
+                        "photo_title": "Central Park",
+                    }
+                ],
+            }
+        ],
+    }
+    with Session(app.state.engine) as db:
+        owner = db.scalar(sa.select(Account).where(Account.username == "jinx"))
+        db.add(
+            AssistantTurn(
+                account_id=owner.id,
+                id=turn_id,
+                created_at=datetime.now(UTC),
+                message="Запланируй поездку",
+                reply={"text": "Готово.", "itinerary": itinerary},
+            )
+        )
+        db.commit()
+
+    client = TestClient(app)
+    trips = "/api/trips"
+    save = f"{trips}/from-assistant/{turn_id}"
+    assert client.get(trips).status_code == 401
+    assert log_in(client).status_code == 200
+    response = client.put(save)
+    assert response.status_code == 200
+    plan = response.json()
+    assert plan["status"] == "planned" and plan["title"] == itinerary["title"]
+    assert plan["assistant_turn_id"] == turn_id
+    assert client.put(save).json() == plan
+    assert client.get(trips).json() == [plan]
+    trip = f"{trips}/{plan['id']}"
+    assert client.get(trip + "/itinerary").json() == itinerary
+
+    guest = TestClient(app)
+    assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+    assert guest.get(trips).json() == []
+    assert guest.put(save).status_code == 404
+    assert guest.get(trip + "/itinerary").status_code == 404
+    assert guest.patch(trip, json={"status": "completed"}).status_code == 404
+
+    details = {
+        "title": "Осенний Нью-Йорк",
+        "start_on": "2026-10-01",
+        "end_on": "2026-10-07",
+    }
+    assert (
+        client.patch(trip, json={"details": details}).json()["title"]
+        == details["title"]
+    )
+    completed = client.patch(trip, json={"status": "completed"}).json()
+    assert (
+        completed["status"] == "completed"
+        and completed["start_on"] == details["start_on"]
+    )
+    assert client.put(save).json() == completed
+    assert client.patch(trip, json={"status": "planned"}).json()["status"] == "planned"
+    details["end_on"] = "2026-09-30"
+    assert client.patch(trip, json={"details": details}).status_code == 422
+
+    manual = guest.post(trips, json={"title": " Тбилиси ", "status": "completed"})
+    assert manual.status_code == 201
+    assert (
+        manual.json()["title"] == "Тбилиси"
+        and manual.json()["assistant_turn_id"] is None
+    )
+    assert guest.get(trips).json() == [manual.json()]
+    assert len(client.get(trips).json()) == 1

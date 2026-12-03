@@ -4,7 +4,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine, select
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import assistant, auth, entry, flights, journal
+from . import assistant, auth, entry, flights, journal, trips
 from .config import Settings
 from .db import Db, make_engine
 from .models import Place
@@ -52,6 +52,7 @@ def create_app(
     app.include_router(entry.router)
     app.include_router(flights.router)
     app.include_router(assistant.router)
+    app.include_router(trips.router)
     if settings.geography_directory.is_dir():
         app.mount(
             "/geo", StaticFiles(directory=settings.geography_directory), name="geo"

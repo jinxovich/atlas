@@ -1,0 +1,29 @@
+.trip-head { overflow-wrap: anywhere; }
+.trip-head .back { margin: 0 0 9px; }
+.trip-tabs { display: flex; gap: 5px; margin-top: 16px; }
+.trip-tabs button {
+  padding: 7px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--plain);
+  font-size: .88rem;
+}
+.trip-tabs button:hover { background: var(--wash); }
+.trip-tabs button[aria-pressed="true"] { background: var(--selection); border-color: var(--control-rule); color: var(--accent-strong); }
+.trip-body, .trip-form { display: grid; gap: 13px; }
+.trip-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.trip-form input { min-width: 0; }
+.trip-form .primary { justify-self: start; }
+.trip-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.trip-dates label { min-width: 0; }
+.trip-list .place-icon { background: var(--wash); color: var(--accent); }
+.trip-date { display: flex; align-items: center; gap: 6px; margin-top: 9px; color: var(--muted); font-size: .85rem; }
+.trip-date svg { flex: none; }
+.trip-itinerary { overflow-wrap: anywhere; font-size: .92rem; }
+.trip-itinerary .assistant-days > li:first-child { margin-top: 0; }
+
+@media (max-width: 760px) {
+  .workspace.show-trips .map-card { display: none; }
+  .workspace.show-trips .side-panel { grid-row: 1; }
+}
