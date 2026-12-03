@@ -1,0 +1,89 @@
+import { apiResponse, type Place } from "./api";
+import type { FlightResults } from "./FlightsPanel";
+
+export interface Citation {
+  title: string;
+  url: string;
+  end: number | null;
+}
+
+export interface FlightCard {
+  origin: string;
+  destination: string;
+  departure: string;
+  return_on: string | null;
+  adults: number;
+  results: FlightResults;
+}
+
+export interface Itinerary {
+  title: string;
+  days: {
+    title: string;
+    stops: { name: string; detail: string; place_id: string | null }[];
+  }[];
+}
+
+export interface Reply {
+  text: string;
+  citations: Citation[];
+  flights: FlightCard[];
+  itinerary: Itinerary | null;
+}
+
+export interface Turn {
+  id: string;
+  message: string;
+  place: Place | null;
+  reply: Reply;
+}
+
+export interface ChatHistory {
+  enabled: boolean;
+  turns: Turn[];
+}
+
+export interface OutgoingMessage {
+  id: string;
+  message: string;
+  place_id: string | null;
+}
+
+type Progress = { type: "status" | "delta"; text: string };
+type ChatEvent = Progress | { type: "error"; text: string } | { type: "done"; turn: Turn };
+
+export async function sendMessage(
+  message: OutgoingMessage,
+  signal: AbortSignal,
+  onProgress: (progress: Progress) => void,
+): Promise<Turn> {
+  const response = await apiResponse("/assistant", {
+    method: "POST",
+    body: JSON.stringify(message),
+    headers: { Accept: "text/event-stream" },
+    signal,
+  });
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Сервер не открыл поток ответа.");
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() ?? "";
+      for (const event of events) {
+        if (!event.startsWith("data: ")) continue;
+        const update: ChatEvent = JSON.parse(event.slice(6));
+        if (update.type === "done") return update.turn;
+        if (update.type === "error") throw new Error(update.text);
+        onProgress(update);
+      }
+      if (done) throw new Error("Ответ прервался. Попробуй отправить ещё раз.");
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
