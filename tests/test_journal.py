@@ -1,9 +1,11 @@
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from trip_jinx import entry
 from trip_jinx.auth import password_hasher
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
@@ -76,6 +78,65 @@ def log_in(client):
     return client.post(
         "/api/auth/login", json={"username": "jinx", "password": PASSWORD}
     )
+
+
+@pytest.fixture
+def entry_edition():
+    return entry.Edition.model_validate(
+        {
+            "passport": "RU",
+            "checked_on": "2026-12-03",
+            "rules": [
+                {
+                    "country_id": "country:TUR",
+                    "mode": "free",
+                    "summary": "Тестовая запись",
+                    "sources": [{"label": "Источник", "url": "https://example.com/"}],
+                    "valid_from": "2026-11-01",
+                    "valid_through": "2027-01-31",
+                }
+            ],
+        }
+    )
+
+
+def test_entry_rules_match_passport_and_effective_dates(entry_edition):
+    edition = entry_edition
+    checked_on = edition.checked_on
+    assert edition.current_rules("RU", checked_on) == edition.rules
+    assert edition.current_rules("other", checked_on) == []
+    assert edition.current_rules("RU", checked_on - timedelta(days=1)) == []
+    assert not edition.rules[0].applies(date(2026, 10, 31))
+    assert edition.rules[0].applies(date(2026, 11, 1))
+    assert edition.current_rules("RU", date(2027, 1, 31)) == edition.rules
+    assert edition.current_rules("RU", date(2027, 2, 1)) == []
+
+    rule = edition.rules[0].model_copy(update={"valid_through": None})
+    edition = edition.model_copy(update={"rules": [rule]})
+    assert edition.current_rules("RU", checked_on + entry.REVIEW_INTERVAL) == []
+
+
+def test_entry_guide_returns_verified_catalog_matches_for_the_owner(
+    app, entry_edition, monkeypatch
+):
+    rule = entry_edition.rules[0].model_copy(
+        update={"valid_from": None, "valid_through": None}
+    )
+    absent = rule.model_copy(update={"country_id": "country:XXX"})
+    edition = entry_edition.model_copy(
+        update={"checked_on": datetime.now(UTC).date(), "rules": [rule, absent]}
+    )
+    monkeypatch.setattr(entry, "load_edition", lambda: edition)
+    with TestClient(app) as client:
+        assert client.get("/api/entry").status_code == 401
+        assert log_in(client).status_code == 200
+        guide = client.get("/api/entry").json()
+        assert guide["checked_on"] == edition.checked_on.isoformat()
+        assert [rule["country"]["id"] for rule in guide["rules"]] == ["country:TUR"]
+        assert guide["rules"][0]["sources"][0]["url"] == "https://example.com/"
+        other = client.get("/api/entry", params={"passport": "other"}).json()
+        assert other["rules"] == []
+        assert other["checked_on"] is None
 
 
 def test_access_and_session_revocation(app):
