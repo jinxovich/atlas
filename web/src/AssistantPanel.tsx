@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { api, placeName, type Place } from "./api";
 import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
+import { StopPhoto } from "./StopPhoto";
 import "./AssistantPanel.css";
 
 interface Props {
@@ -42,7 +43,7 @@ function ReplyText({ text, citations }: Pick<Reply, "text" | "citations">) {
   </>;
 }
 
-function Answer({ reply, onPlace }: { reply: Reply; onPlace: (id: string) => void }) {
+function Answer({ turnId, reply, onPlace }: { turnId: string; reply: Reply; onPlace: (id: string) => void }) {
   return <div className="assistant-answer">
     <ReplyText text={reply.text} citations={reply.citations} />
     {reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
@@ -57,11 +58,13 @@ function Answer({ reply, onPlace }: { reply: Reply; onPlace: (id: string) => voi
     {reply.itinerary && <section className="assistant-artifact">
       <h3>{reply.itinerary.title}</h3>
       <ol className="assistant-days">
-        {reply.itinerary.days.map((day, index) => <li key={index}>
-          <h4>День {index + 1} · {day.title}</h4>
-          <ul>{day.stops.map((stop, index) => <li key={index}>
+        {reply.itinerary.days.map((day, dayIndex) => <li key={dayIndex}>
+          <h4>День {dayIndex + 1} · {day.title}</h4>
+          <ul>{day.stops.map((stop, stopIndex) => <li key={stopIndex}>
             <strong>{stop.name}</strong>
             <p>{stop.detail}</p>
+            {(stop.photo_title || stop.place_id) && <StopPhoto turnId={turnId}
+              dayIndex={dayIndex} stopIndex={stopIndex} name={stop.name} />}
             {stop.place_id && <button className="assistant-map-link" type="button" onClick={() => onPlace(stop.place_id!)}>
               <MapPin size={14} /> На карте
             </button>}
@@ -215,7 +218,7 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
       </p>}
       {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
         <UserMessage text={turn.message} place={turn.place} />
-        <Answer reply={turn.reply} onPlace={showOnMap} />
+        <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} />
       </article>)}
       {pending && <div className="assistant-turn">
         <UserMessage text={pending.text} place={pending.place} />

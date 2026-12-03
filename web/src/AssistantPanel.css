@@ -113,6 +113,28 @@
 .assistant-days h4 { font-size: .89rem; margin: 0 0 7px; }
 .assistant-days ul { display: grid; gap: 8px; }
 .assistant-days p { color: var(--muted); font-size: .83rem; }
+
+.assistant-photo-slot { min-height: 1px; }
+.assistant-stop-photo { margin: 8px 0 3px; }
+.assistant-stop-photo img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 156px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--wash);
+}
+.assistant-stop-photo figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: .73rem;
+}
+.assistant-stop-photo figcaption a { color: var(--accent); }
+
 .assistant-map-link {
   display: inline-flex;
   align-items: center;

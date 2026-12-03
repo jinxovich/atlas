@@ -27,8 +27,9 @@ from .assistant_tools import (
 )
 from .auth import CurrentAccount
 from .db import Db
-from .journal import PlaceInfo, known_place
-from .models import Account, AssistantTurn
+from .journal import PlaceInfo, known_place, normalize
+from .models import Account, AssistantTurn, Place
+from .place_photos import PlacePhoto, find_photo
 
 router = APIRouter(prefix="/api/assistant")
 logger = logging.getLogger(__name__)
@@ -125,6 +126,30 @@ def history(request: Request, db: Db, account: CurrentAccount):
         enabled=request.app.state.settings.assistant_enabled,
         turns=recent_turns(db, account.id, HISTORY_LIMIT),
     )
+
+
+@router.get(
+    "/turns/{turn_id}/photos/{day_index}/{stop_index}",
+    response_model=PlacePhoto | None,
+)
+def stop_photo(
+    turn_id: UUID, day_index: int, stop_index: int, db: Db, account: CurrentAccount
+):
+    turn = db.get(AssistantTurn, (account.id, str(turn_id)))
+    itinerary = Reply.model_validate(turn.reply).itinerary if turn else None
+    if not itinerary or not 0 <= day_index < len(itinerary.days):
+        raise HTTPException(404, "Пункт маршрута не найден.")
+    stops = itinerary.days[day_index].stops
+    if not 0 <= stop_index < len(stops):
+        raise HTTPException(404, "Пункт маршрута не найден.")
+    stop = stops[stop_index]
+    title = stop.photo_title
+    if not title and stop.place_id and (place := db.get(Place, stop.place_id)):
+        names = {normalize(place.name), normalize(place.name_local or place.name)}
+        if normalize(stop.name) in names:
+            title = place.name_local or place.name
+    db.close()
+    return find_photo(title) if title else None
 
 
 def save_turn(

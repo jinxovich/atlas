@@ -21,7 +21,7 @@ from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
 from trip_jinx.journal import normalize
 from trip_jinx.main import create_app
-from trip_jinx.models import Account, Base, Place
+from trip_jinx.models import Account, AssistantTurn, Base, Place
 
 PASSWORD = "temporary-test-password"
 GUEST_PASSWORD = "another-temporary-password"
@@ -904,3 +904,115 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
         {"title": "Visit Istanbul", "url": "https://visit.istanbul/", "end": None},
         {"title": "Museums", "url": "https://visit.istanbul/museums", "end": None},
     ]
+
+
+def test_itinerary_photos_use_raster_credits_and_are_private(app, monkeypatch):
+    def public_data(host, action="query", **parameters):
+        if host == "en.wikipedia.org":
+            assert parameters["titles"] == "Taipei 101"
+            return {
+                "query": {
+                    "pages": [
+                        {
+                            "pageimage": "Taipei_101_logo.svg",
+                            "pageprops": {"wikibase_item": "Q83101"},
+                        }
+                    ]
+                }
+            }
+        if host == "www.wikidata.org":
+            assert action == "wbgetclaims" and parameters["property"] == "P18"
+            return {
+                "claims": {
+                    "P18": [
+                        {
+                            "rank": "preferred",
+                            "mainsnak": {"datavalue": {"value": "Taipei 101.jpg"}},
+                        }
+                    ]
+                }
+            }
+        assert host == "commons.wikimedia.org"
+        assert parameters["titles"] == "File:Taipei 101.jpg"
+        return {
+            "query": {
+                "pages": [
+                    {
+                        "imageinfo": [
+                            {
+                                "mime": "image/jpeg",
+                                "thumburl": "https://thumb.wikimedia.org/wikipedia/commons/thumb/Taipei_101.jpg",
+                                "descriptionurl": "https://commons.wikimedia.org/wiki/File:Taipei_101.jpg",
+                                "extmetadata": {
+                                    "Artist": {
+                                        "value": "<a href='/wiki/User:Author'>Example Author</a>"
+                                    },
+                                    "LicenseShortName": {"value": "CC BY-SA 4.0"},
+                                    "LicenseUrl": {
+                                        "value": "https://creativecommons.org/licenses/by-sa/4.0/"
+                                    },
+                                    "AttributionRequired": {"value": "true"},
+                                },
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+
+    from trip_jinx import place_photos
+
+    monkeypatch.setattr(place_photos, "wiki_payload", public_data)
+    place_photos.article_photo.cache_clear()
+    turn_id = str(uuid4())
+    with Session(app.state.engine) as db:
+        owner = db.scalar(sa.select(Account).where(Account.username == "jinx"))
+        db.add(
+            AssistantTurn(
+                account_id=owner.id,
+                id=turn_id,
+                created_at=datetime.now(UTC),
+                message="План для Тайбэя",
+                reply={
+                    "text": "Посмотри башню.",
+                    "itinerary": {
+                        "title": "Тайбэй",
+                        "days": [
+                            {
+                                "title": "Центр",
+                                "stops": [
+                                    {
+                                        "name": "Тайбэй 101",
+                                        "detail": "Поднимись наверх.",
+                                        "place_id": None,
+                                        "photo_title": "Taipei 101",
+                                    },
+                                    {
+                                        "name": "Прогулка",
+                                        "detail": "После обеда.",
+                                        "place_id": "city:NYC",
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                },
+            )
+        )
+        db.commit()
+
+    endpoint = f"/api/assistant/turns/{turn_id}/photos/0"
+    owner_client = TestClient(app)
+    assert owner_client.get(endpoint + "/0").status_code == 401
+    assert log_in(owner_client).status_code == 200
+    photo = owner_client.get(endpoint + "/0")
+    assert photo.status_code == 200
+    assert photo.json()["artist"] == "Example Author"
+    assert photo.json()["license"] == "CC BY-SA 4.0"
+    assert photo.json()["source_url"].endswith("File:Taipei_101.jpg")
+    assert owner_client.get(endpoint + "/1").json() is None
+
+    guest = TestClient(app)
+    assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+    assert guest.get(endpoint + "/0").status_code == 404
+    place_photos.article_photo.cache_clear()
