@@ -597,6 +597,8 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
         if len(requests) == 1:
             assert body["model"] == "test-model"
             assert any(tool["type"] == "web_search" for tool in body["tools"])
+            tools_json = json.dumps(body["tools"])
+            assert "minLength" not in tools_json and "maxLength" not in tools_json
             context = json.loads(body["input"][-1]["content"])
             assert context["выбрано_на_карте"]["id"] == "city:IST"
             assert context["сообщение"] == "Хочу в Стамбул"
