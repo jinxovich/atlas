@@ -26,7 +26,7 @@ def load_catalog(path: Path) -> int:
                 fields = {
                     column.name: statement.excluded[column.name]
                     for column in Place.__table__.columns
-                    if column.name != "id"
+                    if column.name != "id" and column.name in batch[0]
                 }
                 connection.execute(
                     statement.on_conflict_do_update(index_elements=["id"], set_=fields)
