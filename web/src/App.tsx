@@ -1,15 +1,17 @@
 import {
   ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert,
-  CircleUserRound, Compass, Earth, Flag, IdCard, Layers3, LoaderCircle, Luggage, MapPin, Pencil, Plane,
+  CircleUserRound, Compass, Flag, Layers3, LoaderCircle, MapPin, Pencil, Plane,
   Plus, Search, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AtlasMap } from "./AtlasMap";
+import { AtlasTabs, type AtlasView } from "./AtlasTabs";
 import { AssistantPanel } from "./AssistantPanel";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { EntryPanel } from "./EntryPanel";
 import type { DestinationRule, EntryGuide } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
+import { scrollBehavior, useContentEntrance } from "./motion";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
 import type { Trip } from "./trip";
@@ -26,7 +28,6 @@ const kinds = {
 };
 const allKinds = Object.keys(kinds) as Kind[];
 const noEntryRules: DestinationRule[] = [];
-type View = "places" | "journal" | "trips" | "entry" | "profile";
 
 function Brand() {
   return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
@@ -92,7 +93,7 @@ interface DraftVisit { id: string; date: string; isNew: boolean }
 
 function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }) {
   const [journal, setJournal] = useState(emptyJournal);
-  const [view, setView] = useState<View>("places");
+  const [view, setView] = useState<AtlasView>("places");
   const [kind, setKind] = useState<Kind | "all">("all");
   const [query, setQuery] = useState("");
   const [entryQuery, setEntryQuery] = useState("");
@@ -116,6 +117,10 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   const loadVersion = useRef(0);
   const pickVersion = useRef(0);
   const sidePanel = useRef<HTMLElement>(null);
+  const panelContent = useContentEntrance<HTMLDivElement>(view);
+  const panelScroll = useRef(0);
+
+  useEffect(() => () => cancelAnimationFrame(panelScroll.current), []);
 
   const showError = useCallback((error: unknown, display: (message: string) => void) => {
     if (error instanceof RequestError && error.status === 401) onExpired();
@@ -202,19 +207,26 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     setTripsRefresh((value) => value + 1);
   }
 
+  function showPanelOnMobile() {
+    if (!window.matchMedia("(max-width: 760px)").matches) return;
+    cancelAnimationFrame(panelScroll.current);
+    panelScroll.current = requestAnimationFrame(() => {
+      sidePanel.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+    });
+  }
+
   function choose(place: Place, scrollToDetails = true) {
     ++pickVersion.current;
     setSelected(place);
     setDraft(null);
     setNotice("");
     if (place.kind === "region") setShowFlights(false);
-    if (scrollToDetails && window.matchMedia("(max-width: 760px)").matches) {
-      window.setTimeout(() => sidePanel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
-    }
+    if (scrollToDetails) showPanelOnMobile();
   }
 
   function resetSelection() {
     ++pickVersion.current;
+    cancelAnimationFrame(panelScroll.current);
     setSelected(null);
     setDraft(null);
     setShowFlights(false);
@@ -223,9 +235,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   function openFlights() {
     setShowFlights(true);
     sidePanel.current?.scrollTo(0, 0);
-    if (window.matchMedia("(max-width: 760px)").matches) {
-      sidePanel.current?.scrollIntoView({ block: "start" });
-    }
+    showPanelOnMobile();
   }
 
   async function pick(id: string, scrollToDetails = true) {
@@ -279,7 +289,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     }
   }
 
-  function switchView(next: View) {
+  function switchView(next: AtlasView) {
     setView(next);
     setKind("all");
     setNotice("");
@@ -294,7 +304,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   function showPlaceOnMap(id: string) {
     if (view !== "places") switchView("places");
     void pick(id, false);
-    if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
+    if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
   function edit(visit: Visit) {
@@ -307,26 +317,22 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     ? journal.entries.filter(({ place }) => kind === "all" || place.kind === kind).map(({ place }) => place)
     : places;
   const savedTurns = new Set((trips ?? []).flatMap(({ assistant_turn_id: id }) => id ? [id] : []));
-  const assistantVisible = view === "places" || (view === "trips" && assistantOpen);
+  const assistantLauncher = view === "places";
 
   return (
     <main className="dashboard">
       <header className="topbar">
         <Brand />
-        <nav className="view-switch" aria-label="Разделы атласа">
-          <button aria-pressed={view === "places"} onClick={() => switchView("places")}><Earth size={16} /> Карта</button>
-          <button aria-pressed={view === "journal"} onClick={() => switchView("journal")}><CalendarDays size={16} /> Журнал</button>
-          <button aria-pressed={view === "trips"} onClick={() => switchView("trips")}><Luggage size={16} /> Поездки</button>
-          <button aria-pressed={view === "entry"} onClick={() => switchView("entry")}><IdCard size={16} /> Въезд</button>
-        </nav>
+        <AtlasTabs view={view} onChange={switchView} />
         <div className="account">
           <button type="button" className="profile-button" aria-label="Профиль" aria-pressed={view === "profile"}
             onClick={() => switchView("profile")}><CircleUserRound size={20} /><span className="owner">{owner.username}</span></button>
         </div>
       </header>
 
-      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantVisible ? " has-assistant" : ""}`}>
+      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Профиль" : "Места и визиты"}>
+          <div className="panel-content" ref={panelContent}>
           {view === "profile" ? <ProfilePanel username={owner.username} signingOut={pending} notice={notice}
             onSignOut={signOut} showError={showError} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
@@ -350,7 +356,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
                 <button className="stat" key={category}
                   aria-pressed={view === "journal" && kind === category}
                   onClick={() => { setView("journal"); setKind(category); resetSelection(); }}>
-                  <strong>{journal.counts[category]}</strong><span>{kinds[category].label}</span>
+                  <strong key={journal.counts[category]} className="stat-count">{journal.counts[category]}</strong><span>{kinds[category].label}</span>
                 </button>
               ))}
             </div>
@@ -431,7 +437,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
               {searchError && view === "places" && <Notice>{searchError}</Notice>}
               {loading && view === "places" ? <p className="empty" role="status">Ищу места…</p>
                 : list.length ? (
-                  <ul className="place-list">
+                  <ul className="place-list" key={kind}>
                     {list.map((place) => (
                       <li key={place.id}>
                         <button type="button" onClick={() => choose(place)}>
@@ -447,11 +453,13 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
             </div>
           )}
           </>}
+          </div>
         </aside>
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
           flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
       </div>
-      <AssistantPanel visible={assistantVisible} open={assistantOpen} onOpenChange={setAssistantOpen} username={owner.username}
+      <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
+        open={assistantOpen} onOpenChange={setAssistantOpen} username={owner.username}
         selected={selected} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />
     </main>
   );

@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Journal, Place } from "./api";
 import { api, placeName } from "./api";
 import { entryStyles, type DestinationRule, type EntryMode } from "./entry";
+import { prefersReducedMotion } from "./motion";
 
 setWorkerUrl(workerUrl);
 
@@ -299,7 +300,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
     let frame = 0;
     if (from === target) {
       void loadCities();
-    } else if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    } else if (prefersReducedMotion()) {
       globeBlend.current = target;
       updateProjection(current, target);
       current.once("render", loadCities);

@@ -63,7 +63,7 @@ a { color: inherit; }
   white-space: nowrap;
 }
 .brand-mark { display: grid; place-items: center; color: var(--accent); }
-.view-switch { display: flex; align-self: stretch; gap: 8px; }
+.view-switch { display: flex; align-self: stretch; gap: 8px; position: relative; }
 .view-switch button, .projection button {
   display: inline-flex;
   align-items: center;
@@ -75,8 +75,8 @@ a { color: inherit; }
   white-space: nowrap;
   font-size: .89rem;
 }
-.view-switch button { border-bottom: 2px solid transparent; padding: 2px 14px 0; }
-.view-switch button[aria-pressed="true"] { border-bottom-color: var(--highlight); color: var(--text); font-weight: 650; }
+.view-switch button { padding: 2px 14px; }
+.view-switch button[aria-pressed="true"] { color: var(--text); font-weight: 650; }
 .view-switch button:hover, .projection button:hover { color: var(--text); background: var(--wash); }
 .account { display: flex; align-items: center; justify-self: end; gap: 12px; }
 .owner { color: var(--muted); font-size: .85rem; }
@@ -157,7 +157,7 @@ a { color: inherit; }
 
 .browse, .detail { padding: 17px 26px 24px; border-top: 1px solid var(--rule); }
 .panel-notice { margin: 0 26px 13px; }
-.side-panel > .panel-notice:first-child { margin-top: 16px; }
+.panel-content > .panel-notice:first-child { margin-top: 16px; }
 .search-box {
   display: flex;
   align-items: center;
@@ -445,7 +445,7 @@ a { color: inherit; }
   .brand { gap: 4px; font-size: 1.06rem; }
   .brand-mark svg { width: 17px; height: 17px; }
   .view-switch { justify-content: center; gap: 0; }
-  .view-switch button { padding: 2px 7px 0; font-size: .82rem; }
+  .view-switch button { padding: 2px 7px; font-size: .82rem; }
   .view-switch button svg, .owner { display: none; }
   .workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
   .map-card { grid-row: 1; height: clamp(320px, 49dvh, 510px); border-bottom: 1px solid var(--rule); }

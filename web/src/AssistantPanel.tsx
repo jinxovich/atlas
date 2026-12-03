@@ -6,11 +6,13 @@ import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
 import { AssistantMarkdown, externalUrl } from "./AssistantMarkdown";
 import { AssistantMetrics } from "./AssistantMetrics";
+import { prefersReducedMotion } from "./motion";
 import type { Trip } from "./trip";
 import "./AssistantPanel.css";
 
 interface Props {
   visible: boolean;
+  showLauncher: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   username: string;
@@ -110,7 +112,7 @@ function UserMessage({ text, place }: { text: string; place: Place | null }) {
   </div>;
 }
 
-export function AssistantPanel({ visible, open, onOpenChange, username, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
+export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
   const storageKey = `trip-jinx:chat:${username}`;
   const [chats, setChats] = useState<Conversation[] | null>(null);
   const [chatId, setChatId] = useState<string | null>(() => storedChat(storageKey));
@@ -129,6 +131,7 @@ export function AssistantPanel({ visible, open, onOpenChange, username, selected
   const [metrics, setMetrics] = useState<ReplyMetrics | null>(null);
   const [status, setStatus] = useState("");
   const [draftReply, setDraftReply] = useState("");
+  const [present, setPresent] = useState(false);
   const launcher = useRef<HTMLButtonElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -142,6 +145,11 @@ export function AssistantPanel({ visible, open, onOpenChange, username, selected
   const follow = useRef(true);
   const place = selected === ignored ? null : selected;
   const knownChat = chats?.some(({ id }) => id === chatId) ?? false;
+
+  useLayoutEffect(() => {
+    if (open && visible) setPresent(true);
+    else if (!visible || prefersReducedMotion()) setPresent(false);
+  }, [open, visible]);
 
   useEffect(() => {
     if (!open || !visible) return;
@@ -215,7 +223,7 @@ export function AssistantPanel({ visible, open, onOpenChange, username, selected
     pagination.current = null;
     setOlderLoading(false);
     onOpenChange(false);
-    requestAnimationFrame(() => launcher.current?.focus());
+    requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
   }
 
   function showOnMap(id: string) {
@@ -338,14 +346,18 @@ export function AssistantPanel({ visible, open, onOpenChange, username, selected
 
   if (!visible) return null;
 
-  if (!open) return <button type="button" className="assistant-launch" aria-label="Trip Supporter" ref={launcher} onClick={() => {
+  return <>
+  {!open && showLauncher && <button type="button" className="assistant-launch" aria-label="Trip Supporter" ref={launcher} onClick={() => {
     follow.current = true;
     onOpenChange(true);
   }}>
     <MessageCircle size={18} aria-hidden="true" /><span>Trip Supporter</span>
-  </button>;
+  </button>}
 
-  return <section className="assistant-panel" aria-label="Trip Supporter" onKeyDown={(event) => {
+  {(open || present) && <section className={open ? "assistant-panel" : "assistant-panel assistant-panel-closing"}
+    aria-label="Trip Supporter" inert={!open} onAnimationEnd={(event) => {
+      if (!open && event.target === event.currentTarget) setPresent(false);
+    }} onKeyDown={(event) => {
     if (event.key === "Escape") close();
   }}>
     <header className="assistant-header">
@@ -421,5 +433,6 @@ export function AssistantPanel({ visible, open, onOpenChange, username, selected
         </button>
       </div>
     </form>
-  </section>;
+  </section>}
+  </>;
 }
