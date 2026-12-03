@@ -12,7 +12,7 @@ class Settings:
     secure_cookie: bool = False
     web_directory: Path = Path("web/dist")
     geography_directory: Path = Path("data/geography")
-    serpapi_api_key: str = field(default="", repr=False)
+    travelpayouts_api_token: str = field(default="", repr=False)
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -26,5 +26,5 @@ class Settings:
             geography_directory=Path(
                 environ.get("GEOGRAPHY_DIRECTORY", cls.geography_directory)
             ),
-            serpapi_api_key=environ.get("SERPAPI_API_KEY", "").strip(),
+            travelpayouts_api_token=environ.get("TRAVELPAYOUTS_API_TOKEN", "").strip(),
         )
