@@ -15,34 +15,32 @@ interface DestinationAirports {
   provider_enabled: boolean;
 }
 
-interface AirportTime { id: string; time: string }
-
-interface FlightLeg {
-  departure_airport: AirportTime;
-  arrival_airport: AirportTime;
-  airline: string;
-  flight_number: string;
-}
-
 interface FlightOffer {
-  flights: FlightLeg[];
-  total_duration: number;
+  origin: string;
+  destination: string;
+  departure_at: string;
+  return_at: string | null;
   price: number;
-  departure_token: string | null;
+  airline: string | null;
+  flight_number: string | null;
+  transfers: number | null;
+  return_transfers: number | null;
+  duration_to: number | null;
+  duration_back: number | null;
+  search_url: string | null;
 }
 
 interface FlightResults {
   status: "offers" | "empty" | "unconfigured" | "unavailable";
   offers: FlightOffer[];
   currency: string;
-  google_flights: string | null;
+  partial: boolean;
   alternatives: { airport: string; url: string }[];
 }
 
 interface CompletedSearch {
   key: string;
-  outward: FlightResults;
-  inward?: { outbound: FlightOffer; result: FlightResults };
+  result: FlightResults;
 }
 
 type ShowError = (error: unknown, display: (message: string) => void) => void;
@@ -100,9 +98,12 @@ function AirportSearch({ value, onChange, showError }: {
       <input id="flight-origin" value={query} maxLength={100}
         placeholder="Город или код аэропорта" autoComplete="off"
         onChange={(event) => {
-          setQuery(event.target.value);
-          setAirports(null);
-          setError("");
+          const next = event.target.value;
+          if (next.trim() !== search) {
+            setAirports(null);
+            setError("");
+          }
+          setQuery(next);
         }} />
     </div>
     {error && <p className="empty" role="alert">{error}</p>}
@@ -130,31 +131,34 @@ function duration(totalMinutes: number) {
   return [hours ? hours + " ч" : "", minutes ? minutes + " мин" : ""].filter(Boolean).join(" ");
 }
 
-function OfferCard({ offer, price, onReturn }: { offer: FlightOffer; price: string; onReturn?: () => void }) {
-  const first = offer.flights[0].departure_airport;
-  const last = offer.flights[offer.flights.length - 1].arrival_airport;
-  const stops = offer.flights.length - 1;
+function transfers(stops: number | null) {
+  if (stops === null) return "";
   const stopWord = { one: "пересадка", few: "пересадки", many: "пересадок", other: "пересадки" };
-  const transfers = stops ? stops + " " + stopWord[plurals.select(stops) as keyof typeof stopWord] : "Прямой";
+  return stops ? stops + " " + stopWord[plurals.select(stops) as keyof typeof stopWord] : "Прямой";
+}
+
+function OfferCard({ offer, price }: { offer: FlightOffer; price: string }) {
+  const directions = [{ label: "Туда", date: offer.departure_at, minutes: offer.duration_to, stops: offer.transfers }];
+  if (offer.return_at) {
+    directions.push({ label: "Обратно", date: offer.return_at, minutes: offer.duration_back, stops: offer.return_transfers });
+  }
+  const flight = [offer.airline, offer.flight_number].filter(Boolean).join(" ");
   return <article className="flight-offer">
     <div className="flight-offer-heading">
-      <strong>{first.id}<ArrowRight size={14} aria-hidden="true" />{last.id}</strong>
+      <strong>{offer.origin}<ArrowRight size={14} aria-hidden="true" />{offer.destination}</strong>
       <strong>{price}</strong>
     </div>
-    <div className="flight-offer-times">
-      <span>{day(first.time)}, {time(first.time)}</span><span>{day(last.time)}, {time(last.time)}</span>
-    </div>
-    <p>{duration(offer.total_duration)} · {transfers} · {[...new Set(offer.flights.map(({ airline }) => airline))].join(", ")}</p>
-    {offer.flights.length > 1 && <details>
-      <summary>Сегменты перелёта</summary>
-      <ul>{offer.flights.map((leg, index) => <li key={index}>
-        {leg.departure_airport.id} {time(leg.departure_airport.time)} → {leg.arrival_airport.id} {time(leg.arrival_airport.time)}
-        {leg.flight_number && " · " + leg.flight_number}
-      </li>)}</ul>
-    </details>}
-    {onReturn && <button className="light-button" type="button" onClick={onReturn}>
-      Обратные рейсы <ArrowRight size={15} />
-    </button>}
+    {directions.map(({ label, date, minutes, stops }) => {
+      const details = [minutes ? duration(minutes) : "", transfers(stops)].filter(Boolean);
+      return <div key={label} className="flight-offer-times">
+        <span>{label} · {day(date)}, {time(date)}</span>
+        {details.length > 0 && <span>{details.join(" · ")}</span>}
+      </div>;
+    })}
+    {flight && <p>Рейс {flight}</p>}
+    {offer.search_url && <a className="travel-link flight-price-link" href={offer.search_url} target="_blank" rel="noreferrer">
+      Проверить цену в Aviasales <ArrowUpRight size={15} />
+    </a>}
   </article>;
 }
 
@@ -180,8 +184,9 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
     adults,
   };
   const key = JSON.stringify(values);
-  const completed = search?.key === key ? search : null;
-  const result = completed?.inward?.result ?? completed?.outward;
+  const result = search?.key === key ? search.result : null;
+  const pricedAirports = new Set(result?.offers.filter((offer) => offer.search_url).map((offer) => offer.destination));
+  const extraLinks = result?.alternatives.filter(({ airport }) => !pricedAirports.has(airport)) ?? [];
   const today = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
   useEffect(() => {
@@ -204,26 +209,21 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
     return () => request.current?.abort();
   }, [key]);
 
-  async function findFlights(outbound?: FlightOffer) {
+  async function findFlights() {
     if (!origin || !departure || !current?.airports.length || waiting) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setWaiting(true);
     setSearchError("");
-    if (!outbound) setSearch(null);
+    setSearch(null);
     try {
-      const data = await api<FlightResults>("/flights/search", {
+      const data = await api<FlightResults>("/flights/prices", {
         method: "POST",
-        body: JSON.stringify({ ...values, departure_token: outbound?.departure_token ?? null }),
+        body: key,
         signal: controller.signal,
       });
-      if (controller.signal.aborted) return;
-      if (outbound && completed) {
-        setSearch({ ...completed, inward: { outbound, result: data } });
-      } else {
-        setSearch({ key, outward: data });
-      }
+      if (!controller.signal.aborted) setSearch({ key, result: data });
     } catch (error) {
       if (!controller.signal.aborted) showError(error, setSearchError);
     } finally {
@@ -276,42 +276,29 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
           </select>
         </label>
         <button className="primary" type="submit" disabled={!origin || waiting}>
-          <Plane size={17} />{current.provider_enabled ? "Найти перелёты" : "Подготовить поиск"}
+          <Plane size={17} />{current.provider_enabled ? "Найти цены" : "Подготовить поиск"}
         </button>
       </form>}
       {searchError && <p role="alert" className="notice flight-notice">{searchError}</p>}
-      {waiting && <p role="status" className="empty">Ищу перелёты…</p>}
+      {waiting && <p role="status" className="empty">Ищу цены Aviasales…</p>}
       {result && !waiting && <div className="flight-results">
-        {completed?.inward && <button className="light-button" type="button"
-          onClick={() => setSearch({ key: completed.key, outward: completed.outward })}>
-          <ArrowLeft size={16} /> К рейсам туда
-        </button>}
         {result.status === "offers" ? <>
           <div className="flight-result-title">
-            <h2>{completed?.inward ? "Обратные рейсы" : "Варианты перелёта"}</h2>
-            <span>Google Flights</span>
+            <h2>Недавно найденные цены</h2>
+            <span>Aviasales</span>
           </div>
-          {completed?.inward && <p className="empty">
-            Вылет туда · {completed.inward.outbound.flights[0].departure_airport.id}{" "}
-            {day(completed.inward.outbound.flights[0].departure_airport.time)},{" "}
-            {time(completed.inward.outbound.flights[0].departure_airport.time)}
-          </p>}
-          {returnDate && !completed?.inward && <p className="empty">Цены от указанной суммы за маршрут туда и обратно.</p>}
-          {result.offers.map((offer, index) => <OfferCard key={index} offer={offer}
-            price={(returnDate && !completed?.inward ? "от " : "") + price(offer.price)}
-            onReturn={returnDate && !completed?.inward && offer.departure_token ? () => { void findFlights(offer); } : undefined} />)}
+          <p className="empty">Цены за один билет из поисков за последние 48 часов.</p>
+          {result.offers.map((offer, index) => <OfferCard key={index} offer={offer} price={price(offer.price)} />)}
         </> : <p className="empty" role="status">
-          {result.status === "empty" ? "На эти даты варианты не найдены." :
-            result.status === "unavailable" ? "Google Flights сейчас недоступен." :
+          {result.status === "empty" ? "Свежих цен на эти даты пока нет." :
+            result.status === "unavailable" ? "Не удалось получить цены Aviasales." :
             result.alternatives.length ? "Маршрут готов. Варианты можно посмотреть в Aviasales." :
-              "Для поиска на эти даты требуется подключение Google Flights."}
+              "Для ссылки поиска Aviasales укажи даты в пределах ближайшего года."}
         </p>}
-        {result.google_flights && <a className="travel-link" href={result.google_flights} target="_blank" rel="noreferrer">
-          Открыть в Google Flights <ArrowUpRight size={15} />
-        </a>}
-        {result.alternatives.length > 0 && <div className="flight-alternatives">
+        {result.partial && <p className="empty" role="status">Для части аэропортов цены временно недоступны.</p>}
+        {extraLinks.length > 0 && <div className="flight-alternatives">
           <span className="field-label">Посмотреть в Aviasales</span>
-          {result.alternatives.map(({ airport, url }) => <a href={url} key={airport} target="_blank" rel="noreferrer">
+          {extraLinks.map(({ airport, url }) => <a href={url} key={airport} target="_blank" rel="noreferrer">
             {origin?.code} → {airport} <ArrowUpRight size={14} />
           </a>)}
         </div>}
