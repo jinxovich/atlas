@@ -37,15 +37,25 @@ class Place(Base):
     importance: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True)
+    password_hash: Mapped[str | None] = mapped_column(String(256))
+
+
 class Mark(Base):
     __tablename__ = "marks"
 
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
     place_id: Mapped[str] = mapped_column(ForeignKey("places.id"), primary_key=True)
 
 
 class Visit(Base):
     __tablename__ = "visits"
 
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     place_id: Mapped[str] = mapped_column(ForeignKey("places.id"), index=True)
     date: Mapped[str | None] = mapped_column(String(10))
@@ -56,4 +66,5 @@ class LoginSession(Base):
     __tablename__ = "login_sessions"
 
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)

@@ -1,19 +1,24 @@
 from datetime import UTC, date, datetime, timedelta
+from secrets import token_urlsafe
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from alembic import command
+from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from trip_jinx import entry
-from trip_jinx.auth import password_hasher
+from trip_jinx.auth import COOKIE, password_hasher, token_hash
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
 from trip_jinx.journal import normalize
 from trip_jinx.main import create_app
-from trip_jinx.models import Base, Place
+from trip_jinx.models import Account, Base, Place
 
 PASSWORD = "temporary-test-password"
+GUEST_PASSWORD = "another-temporary-password"
 
 
 def place(place_id, kind, name, *, country=None, region=None, code=None):
@@ -40,6 +45,15 @@ def app():
     engine = make_engine(settings)
     Base.metadata.create_all(engine)
     with Session(engine) as db:
+        db.add_all(
+            [
+                Account(username=settings.owner_username),
+                Account(
+                    username="traveler",
+                    password_hash=password_hasher.hash(GUEST_PASSWORD),
+                ),
+            ]
+        )
         db.add_all(
             [
                 place("country:USA", "country", "США"),
@@ -74,10 +88,114 @@ def app():
         engine.dispose()
 
 
-def log_in(client):
+def log_in(client, username="jinx", password=PASSWORD):
     return client.post(
-        "/api/auth/login", json={"username": "jinx", "password": PASSWORD}
+        "/api/auth/login", json={"username": username, "password": password}
     )
+
+
+def test_accounts_have_independent_marks_and_visit_ids(app):
+    with TestClient(app) as first, TestClient(app) as second:
+        assert log_in(first).status_code == 200
+        assert log_in(second, "traveler", GUEST_PASSWORD).json() == {
+            "username": "traveler"
+        }
+        assert second.get("/api/auth/session").json() == {"username": "traveler"}
+        place_id = "city:NYC"
+        mark_path = f"/api/journal/marks/{place_id}"
+        visits_path = f"/api/journal/places/{place_id}/visits"
+        visit_id = str(uuid4())
+        visit_path = f"/api/journal/visits/{visit_id}"
+        assert first.put(mark_path).status_code == 204
+        assert (
+            first.post(visits_path, json={"id": visit_id, "date": "2024"}).status_code
+            == 201
+        )
+        assert second.get("/api/journal").json()["entries"] == []
+
+        assert second.patch(visit_path, json={"date": "2025"}).status_code == 404
+        assert second.delete(visit_path).status_code == 204
+        assert second.put(mark_path).status_code == 204
+        assert (
+            second.post(visits_path, json={"id": visit_id, "date": "2025"}).status_code
+            == 201
+        )
+        assert second.delete(mark_path).status_code == 204
+        after = {
+            label: next(
+                entry
+                for entry in client.get("/api/journal").json()["entries"]
+                if entry["place"]["id"] == place_id
+            )
+            for label, client in (("first", first), ("second", second))
+        }
+        assert after["first"]["marked"] and not after["second"]["marked"]
+        assert after["first"]["visits"] == [{"id": visit_id, "date": "2024"}]
+        assert after["second"]["visits"] == [{"id": visit_id, "date": "2025"}]
+
+
+def test_account_migration_keeps_the_existing_owner_journal_and_session(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv(
+        "DATABASE_URL", f"sqlite:///{(tmp_path / 'journal.sqlite').as_posix()}"
+    )
+    monkeypatch.setenv("OWNER_USERNAME", "first-owner")
+    monkeypatch.setenv("OWNER_PASSWORD_HASH", password_hasher.hash(PASSWORD))
+    settings = Settings.from_environment()
+    config = Config("alembic.ini")
+    command.upgrade(config, "0001")
+    engine = make_engine(settings)
+    legacy_cookie = token_urlsafe(32)
+    visit_id = str(uuid4())
+    now = datetime.now(UTC)
+    try:
+        metadata = sa.MetaData()
+        metadata.reflect(
+            bind=engine, only=["places", "marks", "visits", "login_sessions"]
+        )
+        with engine.begin() as connection:
+            connection.execute(
+                metadata.tables["places"].insert(),
+                {
+                    "id": "country:TUR",
+                    "kind": "country",
+                    "name": "Турция",
+                    "search_text": "турция",
+                    "latitude": 0,
+                    "longitude": 0,
+                    "importance": 0,
+                },
+            )
+            connection.execute(
+                metadata.tables["marks"].insert(), {"place_id": "country:TUR"}
+            )
+            connection.execute(
+                metadata.tables["visits"].insert(),
+                {
+                    "id": visit_id,
+                    "place_id": "country:TUR",
+                    "date": "2024",
+                    "created_at": now,
+                },
+            )
+            connection.execute(
+                metadata.tables["login_sessions"].insert(),
+                {
+                    "token_hash": token_hash(legacy_cookie),
+                    "expires_at": now + timedelta(days=1),
+                },
+            )
+        command.upgrade(config, "head")
+        with TestClient(create_app(settings, engine)) as client:
+            client.cookies.set(COOKIE, legacy_cookie)
+            assert client.get("/api/auth/session").json() == {"username": "first-owner"}
+            (saved,) = client.get("/api/journal").json()["entries"]
+            assert saved["marked"] and saved["place"]["id"] == "country:TUR"
+            assert saved["visits"] == [{"id": visit_id, "date": "2024"}]
+            assert log_in(client, "first-owner").status_code == 200
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
