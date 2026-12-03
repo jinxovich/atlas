@@ -24,17 +24,17 @@ const POINT_LAYERS = ["places-points", "catalog-city-labels", "catalog-city-dots
 const CITY_ZOOM = 2.7;
 const GLOBE_BLEND = "globe-blend";
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
-const visitedLand = "#ad91dc";
-const selectedStroke = "#ae5222";
+const visitedLand = entryStyles.free.color;
+const selectedStroke = "#926700";
 const journalLand: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "#ffdabd",
+  ["boolean", ["feature-state", "selected"], false], "#f4ce58",
   ["boolean", ["feature-state", "visited"], false], visitedLand,
-  "#fcfaff",
+  entryStyles.unknown.color,
 ];
 const journalRegions: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "#ee995d",
-  ["boolean", ["feature-state", "visited"], false], "#7545b7",
-  "#6d5b86",
+  ["boolean", ["feature-state", "selected"], false], "#eab308",
+  ["boolean", ["feature-state", "visited"], false], "#215f40",
+  "#57534e",
 ];
 const journalRegionOpacity: ExpressionSpecification = ["case",
   ["boolean", ["feature-state", "selected"], false], 0.60,
@@ -115,9 +115,9 @@ const style: StyleSpecification = {
     0, "mercator", 1, "vertical-perspective",
   ] },
   sky: {
-    "sky-color": "#f0ebf9",
-    "horizon-color": "#e5dcf4",
-    "fog-color": "#f5f0fc",
+    "sky-color": "#faf5ef",
+    "horizon-color": "#e7e0d8",
+    "fog-color": "#f5ede3",
     "atmosphere-blend": 0.1,
   },
   sources: {
@@ -128,9 +128,9 @@ const style: StyleSpecification = {
     points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
-    { id: "ocean", type: "background", paint: { "background-color": "#e0d6f2" } },
+    { id: "ocean", type: "background", paint: { "background-color": "#d8d8d8" } },
     { id: "ocean-grid", type: "line", source: "grid",
-      paint: { "line-width": 0.7, "line-color": "#6e5697", "line-opacity": 0.25 } },
+      paint: { "line-width": 0.7, "line-color": "#a8a29e", "line-opacity": 0.22 } },
     {
       id: "countries-fill", type: "fill", source: "countries",
       paint: {
@@ -139,7 +139,7 @@ const style: StyleSpecification = {
     },
     {
       id: "country-lines", type: "line", source: "countries",
-      paint: { "line-color": "#5c4d71", "line-opacity": 0.65,
+      paint: { "line-color": "#57534e", "line-opacity": 0.53,
         "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.6, 5, 1.1] },
     },
     {
@@ -150,14 +150,14 @@ const style: StyleSpecification = {
       },
     },
     { id: "region-lines", type: "line", source: "regions", minzoom: 3.7,
-      paint: { "line-color": "#6d5b86", "line-opacity": 0.43, "line-width": 0.6 } },
+      paint: { "line-color": "#57534e", "line-opacity": 0.43, "line-width": 0.6 } },
     { id: "country-selected", type: "line", source: "countries",
       paint: { "line-color": selectedStroke, "line-width": 2,
         "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 1, 0] } },
     {
       id: "catalog-city-dots", type: "circle", source: "catalog-cities", minzoom: CITY_ZOOM,
       paint: {
-        "circle-color": "#5d4978",
+        "circle-color": "#57534e",
         "circle-radius": ["interpolate", ["linear"], ["zoom"], CITY_ZOOM, 1.8, 8, 3.1],
         "circle-stroke-color": "#fff",
         "circle-stroke-width": 0.65,
@@ -175,14 +175,14 @@ const style: StyleSpecification = {
         "text-padding": 4,
         "text-max-width": 14,
       },
-      paint: { "text-color": "#271c36", "text-halo-color": "#fff", "text-halo-width": 1.25 },
+      paint: { "text-color": "#1c1917", "text-halo-color": "#fff", "text-halo-width": 1.25 },
     },
     {
       id: "places-points", type: "circle", source: "points",
       paint: {
         "circle-radius": ["case", ["get", "selected"], 7, 4.5],
         "circle-color": ["case", ["get", "selected"], selectedStroke,
-          ["==", ["get", "kind"], "airport"], "#382257", "#6c45b1"],
+          ["==", ["get", "kind"], "airport"], "#1c1917", "#2d8659"],
         "circle-stroke-color": "#fff",
         "circle-stroke-width": 1.5,
       },

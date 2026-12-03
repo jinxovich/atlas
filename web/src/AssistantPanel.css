@@ -16,10 +16,10 @@
   background: var(--accent);
   color: var(--plain);
   font-weight: 650;
-  box-shadow: 0 2px 6px #243b3022;
+  box-shadow: 0 2px 6px var(--shadow);
 }
 
-.assistant-launch:hover, .assistant-send:hover { background: var(--text); }
+.assistant-launch:hover, .assistant-send:hover { background: var(--accent-strong); }
 
 .assistant-panel {
   display: grid;
@@ -32,7 +32,7 @@
   overflow: hidden;
   color: var(--text);
   background: var(--plain);
-  box-shadow: 0 8px 30px #243b3028;
+  box-shadow: 0 8px 30px var(--shadow);
   transform-origin: bottom right;
   animation: assistant-open var(--motion-enter) var(--ease-enter) both;
 }
@@ -239,7 +239,7 @@
 }
 
 .assistant-context button:hover { background: var(--paper); }
-.assistant-error { color: #813f37; font-size: .85rem; }
+.assistant-error { color: var(--warning-text); font-size: .85rem; }
 .assistant-input-row { display: flex; gap: 8px; align-items: flex-end; }
 
 .assistant-input-row textarea {
