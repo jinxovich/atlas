@@ -22,6 +22,12 @@ uv run uvicorn trip_jinx.main:app --env-file .env
 
 Сайт открывается по адресу [127.0.0.1:8000](http://127.0.0.1:8000/). На телефоне его можно добавить на главный экран из браузера после выпуска по HTTPS.
 
+## Аккаунты
+
+У каждого аккаунта свой журнал посещений. Каталог мест и справочник въезда общие.
+
+Первую учётную запись задают `OWNER_USERNAME` и `OWNER_PASSWORD_HASH`. Миграция привязывает существующие записи и сессии к этому логину. После миграции дополнительные аккаунты создаются командой `uv run --env-file .env python -m trip_jinx.accounts <логин>`. Команда запросит пароль в терминале.
+
 ## Каталог
 
 География компилируется из открытых источников. Natural Earth и OurAirports находятся в общественном достоянии, GeoNames распространяется по CC BY 4.0. Скрипт упрощает границы и связывает точки с регионами. [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/), [GeoNames](https://www.geonames.org/export/), [OurAirports](https://ourairports.com/data/)
