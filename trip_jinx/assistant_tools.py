@@ -94,13 +94,30 @@ TOOLS = {
     ),
 }
 
+
+def _strip_text_limits(schema):
+    # The Responses API accepts a subset of JSON Schema. Pydantic still
+    # applies string length constraints when executing the tool.
+    if isinstance(schema, dict):
+        schema.pop("minLength", None)
+        schema.pop("maxLength", None)
+        for value in schema.values():
+            _strip_text_limits(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            _strip_text_limits(value)
+
+
+def _response_tool(name: str, schema: type[BaseModel], description: str) -> dict:
+    definition = pydantic_function_tool(schema, name=name, description=description)[
+        "function"
+    ]
+    _strip_text_limits(definition["parameters"])
+    return {"type": "function", **definition}
+
+
 RESPONSE_TOOLS = [{"type": "web_search"}] + [
-    {
-        "type": "function",
-        **pydantic_function_tool(schema, name=name, description=description)[
-            "function"
-        ],
-    }
+    _response_tool(name, schema, description)
     for name, (schema, description) in TOOLS.items()
 ]
 
