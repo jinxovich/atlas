@@ -1,19 +1,31 @@
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, HttpUrl
-from sqlalchemy import select
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
-from .auth import require_account
+from .auth import CurrentAccount, require_account
 from .db import Db
 from .journal import PlaceInfo
 from .models import Place
 
-Mode = Literal["free", "visa", "evisa", "arrival", "authorization"]
+Mode = Literal["free", "visa", "evisa", "arrival", "authorization", "domestic"]
+PassportCode = Annotated[str, Field(pattern=r"^[A-Z]{2}$")]
 REVIEW_INTERVAL = timedelta(days=90)
+EDITION_TIME_ZONE = ZoneInfo("Europe/Moscow")
 TRAVEL_CENTRE = "https://www.iatatravelcentre.com/"
+EDEM_ATLAS_IDS = {
+    "PSE": "country:PSX",
+    "SJM": "region:NOR-901",
+    "SSD": "country:SDS",
+    "XKX": "country:KOS",
+}
 router = APIRouter(prefix="/api/entry", dependencies=[Depends(require_account)])
 
 
@@ -30,6 +42,7 @@ class Rule(BaseModel):
     sources: list[Source] = Field(min_length=1)
     valid_from: date | None = None
     valid_through: date | None = None
+    checked_on: date | None = None
 
     def applies(self, on: date) -> bool:
         return (self.valid_from is None or self.valid_from <= on) and (
@@ -42,23 +55,65 @@ class Edition(BaseModel):
     checked_on: date
     rules: list[Rule]
 
-    def current_rules(self, requested_passport: str, on: date) -> list[Rule]:
-        if requested_passport != self.passport or not (
-            self.checked_on <= on < self.checked_on + REVIEW_INTERVAL
-        ):
+    def current_rules(
+        self, requested_passport: str, on: date, arrival_on: date | None = None
+    ) -> list[Rule]:
+        if requested_passport != self.passport:
             return []
-        return [rule for rule in self.rules if rule.applies(on)]
+        active = []
+        for rule in self.rules:
+            checked_on = rule.checked_on or self.checked_on
+            if checked_on <= on < checked_on + REVIEW_INTERVAL and rule.applies(
+                arrival_on or on
+            ):
+                active.append(rule)
+        return active
 
 
-class DestinationRule(Rule):
+class EdemRule(BaseModel):
+    code: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+    mode: Mode
+    stay: str | None = None
+    note: str | None = None
+
+
+class EdemSnapshot(BaseModel):
+    passport: Literal["RU"]
+    published_on: date
+    rules: list[EdemRule]
+
+
+class EntryRecord(Rule):
+    source_date: date
+    verified: bool
+
+
+class DestinationRule(EntryRecord):
     country: PlaceInfo
+
+
+@dataclass(frozen=True)
+class EntryCatalog:
+    checked_on: date | None
+    reference_on: date | None
+    records: dict[str, EntryRecord]
 
 
 class EntryGuide(BaseModel):
     passport: str
     checked_on: date | None
+    reference_on: date | None
     rules: list[DestinationRule]
     travel_centre: str = TRAVEL_CENTRE
+
+
+class PassportCountry(BaseModel):
+    code: PassportCode
+    name: str
+
+
+def entry_today() -> date:
+    return datetime.now(EDITION_TIME_ZONE).date()
 
 
 def load_edition() -> Edition:
@@ -67,25 +122,121 @@ def load_edition() -> Edition:
     )
 
 
-@router.get("", response_model=EntryGuide)
-def entry_guide(db: Db, passport: Annotated[str, Query(max_length=5)] = "RU"):
+@lru_cache(maxsize=1)
+def load_edem_snapshot() -> EdemSnapshot:
+    return EdemSnapshot.model_validate_json(
+        Path(__file__).with_name("entry_edem_ru.json").read_text(encoding="utf-8")
+    )
+
+
+def entry_catalog(
+    passport: str, on: date, arrival_on: date | None = None
+) -> EntryCatalog:
     edition = load_edition()
-    on = datetime.now(UTC).date()
     checked_on = edition.checked_on if passport == edition.passport else None
-    rules = edition.current_rules(passport, on)
-    if not rules:
-        return EntryGuide(passport=passport, checked_on=checked_on, rules=[])
-    countries = {
-        place.id: place
-        for place in db.scalars(
-            select(Place).where(
-                Place.kind == "country", Place.id.in_(rule.country_id for rule in rules)
-            )
+    target_date = arrival_on or on
+    reference_on = None
+    records: dict[str, EntryRecord] = {}
+    if passport == "RU":
+        snapshot = load_edem_snapshot()
+        if snapshot.published_on <= min(on, target_date):
+            reference_on = snapshot.published_on
+            for row in snapshot.rules:
+                code = EDEM_ATLAS_IDS.get(row.code, f"country:{row.code}")
+                records[code] = EntryRecord(
+                    country_id=code,
+                    mode=row.mode,
+                    stay=row.stay,
+                    summary=row.note or "",
+                    sources=[
+                        Source(
+                            label="Справочник edem.cc",
+                            url=f"https://edem.cc/#/country/{row.code}",
+                        )
+                    ],
+                    source_date=reference_on,
+                    verified=False,
+                )
+    if checked_on is not None:
+        verified = {
+            rule.country_id for rule in edition.current_rules(passport, on, arrival_on)
+        }
+        for rule in edition.rules:
+            rule_checked_on = rule.checked_on or checked_on
+            if not rule.applies(target_date):
+                # An older snapshot cannot extend an official rule past its term.
+                records.pop(rule.country_id, None)
+            elif rule_checked_on <= on:
+                records[rule.country_id] = EntryRecord(
+                    **rule.model_dump(),
+                    source_date=rule_checked_on,
+                    verified=rule.country_id in verified,
+                )
+    return EntryCatalog(
+        checked_on=checked_on, reference_on=reference_on, records=records
+    )
+
+
+def known_passport(db: Session, code: str) -> Place | None:
+    return db.scalar(
+        select(Place)
+        .where(Place.kind == "country", Place.code == code)
+        .order_by(Place.importance.desc(), Place.id)
+        .limit(1)
+    )
+
+
+@router.get("/passports", response_model=list[PassportCountry])
+def passport_countries(db: Db):
+    countries = db.scalars(
+        select(Place)
+        .where(Place.kind == "country", func.length(Place.code) == 2)
+        .order_by(Place.importance.desc(), Place.id)
+    )
+    names: dict[str, str] = {}
+    for country in countries:
+        code = country.code
+        if code and code.isascii() and code.isalpha() and code.isupper():
+            names.setdefault(code, country.name_local or country.name)
+    return [PassportCountry(code=code, name=name) for code, name in names.items()]
+
+
+@router.get("", response_model=EntryGuide)
+def entry_guide(
+    db: Db,
+    account: CurrentAccount,
+    passport: Annotated[str | None, Query(max_length=5)] = None,
+    include_reference: bool = False,
+):
+    selected = passport or account.passport_country or "RU"
+    if len(selected) == 2:
+        selected = selected.upper()
+    catalog = entry_catalog(selected, entry_today())
+    # Older clients display each returned rule as currently verified.
+    rules = [
+        rule
+        for rule in catalog.records.values()
+        if include_reference
+        or (
+            rule.verified
+            and rule.country_id.startswith("country:")
+            and rule.mode != "domestic"
         )
-    }
+    ]
+    countries = (
+        {
+            place.id: place
+            for place in db.scalars(
+                select(Place).where(Place.id.in_(rule.country_id for rule in rules))
+            )
+        }
+        if rules
+        else {}
+    )
     return EntryGuide(
-        passport=passport,
-        checked_on=checked_on,
+        passport=selected,
+        checked_on=catalog.checked_on,
+        reference_on=catalog.reference_on if include_reference else None,
         rules=[
             DestinationRule(
                 **rule.model_dump(),

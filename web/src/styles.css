@@ -255,7 +255,7 @@ a { color: inherit; }
 }
 .visits-heading h3 { font-size: 1rem; }
 .visit-form label, .login-card label, .passport-select { display: grid; gap: 5px; color: var(--muted); font-size: .85rem; }
-.visit-form input, .login-card input, .passport-select select {
+.visit-form input, .login-card input, .passport-select select, .profile-form select {
   width: 100%;
   height: 43px;
   padding: 7px 10px;
@@ -289,6 +289,7 @@ a { color: inherit; }
 .entry-list button { padding-left: 4px; padding-right: 3px; }
 .swatch { width: 10px; height: 10px; border: 1px solid #51426066; border-radius: 1px; flex: none; }
 .entry-status { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: .96rem; }
+.entry-reference { color: var(--muted); font-size: .78rem; }
 .place-flights { width: 100%; margin-top: 9px; }
 .flight-head .back { margin: 0 0 9px; }
 .flight-form { display: grid; gap: 12px; }

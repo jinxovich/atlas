@@ -53,6 +53,7 @@ class Account(Base):
     display_name: Mapped[str | None] = mapped_column(String(80))
     home_city: Mapped[str | None] = mapped_column(String(120))
     travel_preferences: Mapped[str | None] = mapped_column(String(1000))
+    passport_country: Mapped[str | None] = mapped_column(String(2))
 
 
 class Mark(Base):

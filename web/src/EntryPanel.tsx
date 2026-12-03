@@ -1,10 +1,14 @@
 import { ArrowLeft, ArrowUpRight, ChevronRight, Plane, Search, X } from "lucide-react";
 import { placeName, type Place } from "./api";
-import { entryStyles, travelCentre, type EntryGuide } from "./entry";
+import { entryColor, entryStyles, travelCentre, type DestinationRule, type EntryGuide, type PassportCountry } from "./entry";
+import { PassportOptions } from "./PassportOptions";
 
 interface Props {
   passport: string;
   onPassport: (passport: string) => void;
+  passportCountries: PassportCountry[] | null;
+  passportError: string;
+  onRetryPassports: () => void;
   guide: EntryGuide | null;
   guideError: string;
   onRetry: () => void;
@@ -22,17 +26,18 @@ interface Props {
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeZone: "UTC" });
 const comparePlaces = (first: Place, second: Place) => placeName(first).localeCompare(placeName(second), "ru");
 
-function entryCountryId(place: Place) {
-  return place.kind === "country" ? place.id : place.country_id ?? "";
+function ruleFor(place: Place, rules: Map<string, DestinationRule>) {
+  return rules.get(place.id) ?? rules.get(place.region_id ?? "") ?? rules.get(place.country_id ?? "");
 }
 
 export function EntryPanel({
-  passport, onPassport, guide, guideError, onRetry, selected, onChoose, onBack, onFlights,
+  passport, onPassport, passportCountries, passportError, onRetryPassports,
+  guide, guideError, onRetry, selected, onChoose, onBack, onFlights,
   query, onQuery, results, searching, searchError,
 }: Props) {
   const link = guide?.travel_centre ?? travelCentre;
   const rules = new Map(guide?.rules.map((rule) => [rule.country_id, rule]));
-  const rule = selected ? rules.get(entryCountryId(selected)) : undefined;
+  const rule = selected ? ruleFor(selected, rules) : undefined;
   const hasQuery = Boolean(query.trim());
   const list = hasQuery ? results : (guide?.rules.map(({ country }) => country).sort(comparePlaces) ?? []);
   const loadingGuide = !guide && !guideError;
@@ -41,12 +46,16 @@ export function EntryPanel({
     <div className="panel-head entry-head">
       <h1>Условия въезда</h1>
       <p className="entry-scope">Туристическая поездка</p>
-      <label className="passport-select">Загранпаспорт
-        <select value={passport} onChange={(event) => onPassport(event.target.value)}>
-          <option value="RU">Обычный паспорт РФ</option>
-          <option value="other">Другой паспорт</option>
+      <label className="passport-select">Страна паспорта
+        <select value={passport} disabled={!passportCountries} onChange={(event) => onPassport(event.target.value)}>
+          <option value="">Из профиля</option>
+          <PassportOptions countries={passportCountries} value={passport} />
         </select>
       </label>
+      {passportError && <div>
+        <p className="entry-scope" role="alert">{passportError}</p>
+        <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>
+      </div>}
     </div>
     {guideError && <div className="guide-error" role="alert">
       <p>{guideError}</p><button className="light-button" onClick={onRetry}>Повторить</button>
@@ -54,18 +63,20 @@ export function EntryPanel({
     {selected ? <section key={selected.id} className="detail entry-detail" aria-label="Правила для направления">
       <button className="light-button back" onClick={onBack}><ArrowLeft size={16} /> К направлениям</button>
       <h2>{placeName(selected)}</h2>
-      {selected.kind === "city" && rule && <p className="entry-scope">Правила для страны въезда · {placeName(rule.country)}</p>}
+      {selected.id !== rule?.country_id && rule && <p className="entry-scope">Правила для направления · {placeName(rule.country)}</p>}
       {loadingGuide ? <p className="empty" role="status">Загружаю справочник…</p> : rule ? <>
         <div className="entry-status">
-          <span className="swatch" style={{ backgroundColor: entryStyles[rule.mode].color }} />
+          <span className="swatch" style={{ backgroundColor: entryColor(rule) }} />
           <strong>{entryStyles[rule.mode].label}</strong>
+          {!rule.verified && <span className="entry-reference">Справочно</span>}
         </div>
         {rule.stay && <p className="entry-stay">{rule.stay}</p>}
-        <p className="entry-summary">{rule.summary}</p>
-        {guide?.checked_on && <p className="entry-date">
-          Проверено <time dateTime={guide.checked_on}>{dateFormat.format(new Date(guide.checked_on))}</time>
-        </p>}
-        <ul className="entry-sources" aria-label="Официальные источники">
+        {rule.summary && <p className="entry-summary">{rule.summary}</p>}
+        <p className="entry-date">
+          {rule.verified ? "Проверено" : "Данные от"} <time dateTime={rule.source_date}>{dateFormat.format(new Date(rule.source_date))}</time>
+          {!rule.verified && " · сверь перед поездкой"}
+        </p>
+        <ul className="entry-sources" aria-label="Источники условий въезда">
           {rule.sources.map(({ label, url }) => <li key={url}>
             <a href={url} target="_blank" rel="noreferrer">{label}<ArrowUpRight size={15} /></a>
           </li>)}
@@ -77,7 +88,7 @@ export function EntryPanel({
         <p className="entry-summary">Для выбранного паспорта и направления сверь условия в IATA Travel Centre.</p>
       </>}
       <a className="travel-link" href={link} target="_blank" rel="noreferrer">Проверить маршрут в IATA<ArrowUpRight size={15} /></a>
-      <button className="secondary place-flights" type="button" onClick={onFlights}><Plane size={17} /> Авиабилеты</button>
+      {selected.kind !== "region" && <button className="secondary place-flights" type="button" onClick={onFlights}><Plane size={17} /> Авиабилеты</button>}
     </section> : <div className="browse entry-browse">
       <label className="search-box">
         <Search size={18} />
@@ -87,21 +98,24 @@ export function EntryPanel({
           onClick={() => onQuery("")}><X size={16} /></button>}
       </label>
       <h2 className="list-title">
-        {hasQuery ? "Результаты" : "Проверенные направления"}
+        {hasQuery ? "Результаты" : "Направления"}
         {!hasQuery && !!guide?.rules.length && <span>{guide.rules.length}</span>}
       </h2>
+      {!hasQuery && guide?.reference_on && <p className="entry-scope">
+        Сводка edem.cc от <time dateTime={guide.reference_on}>{dateFormat.format(new Date(guide.reference_on))}</time> отмечена как справочная.
+      </p>}
       {searchError && hasQuery && <p className="empty" role="alert">{searchError}</p>}
       {(searching && hasQuery) || (loadingGuide && !hasQuery) ? (
         <p className="empty" role="status">{hasQuery ? "Ищу направления…" : "Загружаю справочник…"}</p>
       ) : list.length ? (
         <ul className="place-list entry-list">
           {list.map((place) => {
-            const rule = rules.get(entryCountryId(place));
+            const rule = ruleFor(place, rules);
             const status = entryStyles[rule?.mode ?? "unknown"];
             const location = place.kind === "city" ? (rule ? placeName(rule.country) : "Город") + " · " : "";
             return <li key={place.id}><button type="button" onClick={() => onChoose(place)}>
-              <span className="swatch" style={{ backgroundColor: status.color }} />
-              <span className="place-text"><strong>{placeName(place)}</strong><small>{location}{status.label}</small></span>
+              <span className="swatch" style={{ backgroundColor: rule ? entryColor(rule) : status.color }} />
+              <span className="place-text"><strong>{placeName(place)}</strong><small>{location}{status.label}{rule && !rule.verified && " · справочно"}</small></span>
               <ChevronRight size={16} />
             </button></li>;
           })}

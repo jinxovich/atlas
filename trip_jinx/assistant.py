@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -35,6 +35,7 @@ from .assistant_tools import (
 )
 from .auth import CurrentAccount
 from .db import Db
+from .entry import entry_today
 from .journal import PlaceInfo, known_place, normalize
 from .models import (
     Account,
@@ -61,6 +62,13 @@ INSTRUCTIONS = """
 Профиль путешественника задаёт предпочтения по умолчанию. Если в сообщении нет
 города вылета, используй город из профиля. Явно названный город и пожелания в
 текущем диалоге важнее профиля. Не упоминай данные профиля без необходимости.
+Для международного плана проверь визы через check_entry_rules для назначения и
+пересадок с выходом из транзитной зоны. Учитывай страну паспорта из профиля,
+явно указанный паспорт и дату поездки. Если паспорт неизвестен, уточни страну
+выдачи. Если правила справочные или неизвестны, проверь актуальные условия на
+официальном сайте иммиграционной службы или консульства. Укажи источник, сроки
+действия и нужные разрешения. Если подтверждения нет, прямо укажи, что именно
+остаётся проверить, и учитывай это при планировании маршрута.
 Учитывай уже названные интересы, темп, бюджет, состав поездки и даты.
 Задавай один или два нужных вопроса за раз. Можно предложить черновик маршрута
 без точных дат, если пользователь пока только прикидывает поездку.
@@ -324,6 +332,7 @@ def reply_text(response: Response) -> tuple[str, list[Citation]]:
 
 
 TOOL_STATUS = {
+    "check_entry_rules": "Проверяю условия въезда…",
     "find_airports": "Ищу аэропорты…",
     "find_flights": "Проверяю перелёты в Aviasales…",
     "find_places": "Ищу места в атласе…",
@@ -334,7 +343,7 @@ TOOL_STATUS = {
 
 
 def trip_instructions(tools: AssistantTools) -> str:
-    prompt = f"{INSTRUCTIONS}\nСегодня {date.today().isoformat()}."
+    prompt = f"{INSTRUCTIONS}\nСегодня {entry_today().isoformat()}."
     if tools.settings.browser_socket:
         prompt += (
             "\nКогда просят прочитать конкретную публичную страницу, открой её через "
@@ -344,9 +353,17 @@ def trip_instructions(tools: AssistantTools) -> str:
     return prompt
 
 
-def remember_opened_page(result: dict, sources: dict[str, Citation]) -> None:
-    if "url" in result:
-        citation = cite(result["url"], result["title"])
+def remember_tool_sources(
+    name: str, result: dict, sources: dict[str, Citation]
+) -> None:
+    if name == "read_page" and "url" in result:
+        references = [{"url": result["url"], "label": result["title"]}]
+    elif name == "check_entry_rules" and result.get("rule"):
+        references = result["rule"]["sources"]
+    else:
+        return
+    for reference in references:
+        citation = cite(reference["url"], reference["label"])
         if citation:
             sources[citation.url] = citation
 
@@ -464,8 +481,7 @@ async def generate_openai(
                 )
                 finish_tool()
                 yield metrics_event(metrics)
-                if call.name == "read_page":
-                    remember_opened_page(result, consulted)
+                remember_tool_sources(call.name, result, consulted)
                 messages.append(
                     {
                         "type": "function_call_output",
@@ -581,8 +597,7 @@ async def generate_selectel(
                         consulted.update(
                             (citation.url, citation) for citation in citations
                         )
-                if call.name == "read_page":
-                    remember_opened_page(result, consulted)
+                remember_tool_sources(call.name, result, consulted)
                 finish_tool()
                 yield metrics_event(metrics)
                 messages.append(
@@ -654,7 +669,12 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
             async with asyncio.timeout(90):
                 metrics = AnswerMetrics(stream_updates=payload.stream_metrics)
                 yield event("status", text="Готовлю ответ…")
-                tools = AssistantTools(state.engine, state.settings, place)
+                tools = AssistantTools(
+                    state.engine,
+                    state.settings,
+                    place,
+                    passport_country=travel_profile.passport_country,
+                )
                 async for update in generate(
                     tools,
                     model_input(history, message, place, travel_profile),

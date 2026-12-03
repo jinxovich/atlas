@@ -13,7 +13,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import type { Journal, Place } from "./api";
 import { api, placeName } from "./api";
-import { entryStyles, type DestinationRule, type EntryMode } from "./entry";
+import { entryColor, entryStyles, type DestinationRule, type EntryMode } from "./entry";
 import { prefersReducedMotion } from "./motion";
 
 setWorkerUrl(workerUrl);
@@ -21,7 +21,6 @@ setWorkerUrl(workerUrl);
 const HOME: [number, number] = [24, 28];
 const HOME_ZOOM = 1.52;
 const POINT_LAYERS = ["places-points", "catalog-city-labels", "catalog-city-dots"];
-const DETAIL_LAYERS = ["regions-fill", "region-lines"];
 const CITY_ZOOM = 2.7;
 const GLOBE_BLEND = "globe-blend";
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -32,6 +31,24 @@ const journalLand: ExpressionSpecification = ["case",
   ["boolean", ["feature-state", "visited"], false], visitedLand,
   "#fcfaff",
 ];
+const journalRegions: ExpressionSpecification = ["case",
+  ["boolean", ["feature-state", "selected"], false], "#ee995d",
+  ["boolean", ["feature-state", "visited"], false], "#7545b7",
+  "#6d5b86",
+];
+const journalRegionOpacity: ExpressionSpecification = ["case",
+  ["boolean", ["feature-state", "selected"], false], 0.60,
+  ["boolean", ["feature-state", "visited"], false], 0.58,
+  0.06,
+];
+
+function entryLand(rules: DestinationRule[]): string | ExpressionSpecification {
+  const [first, ...others] = rules;
+  return first ? [
+    "match", ["get", "place_id"], first.country_id, entryColor(first),
+    ...others.flatMap((rule) => [rule.country_id, entryColor(rule)]), entryStyles.unknown.color,
+  ] : entryStyles.unknown.color;
+}
 
 function homeZoom(width: number) {
   return Math.min(HOME_ZOOM, Math.max(0.65, Math.log2(width / 185)));
@@ -128,16 +145,8 @@ const style: StyleSpecification = {
     {
       id: "regions-fill", type: "fill", source: "regions", minzoom: 3.7,
       paint: {
-        "fill-color": ["case",
-          ["boolean", ["feature-state", "selected"], false], "#ee995d",
-          ["boolean", ["feature-state", "visited"], false], "#7545b7",
-          "#6d5b86",
-        ],
-        "fill-opacity": ["case",
-          ["boolean", ["feature-state", "selected"], false], 0.60,
-          ["boolean", ["feature-state", "visited"], false], 0.58,
-          0.06,
-        ],
+        "fill-color": journalRegions,
+        "fill-opacity": journalRegionOpacity,
       },
     },
     { id: "region-lines", type: "line", source: "regions", minzoom: 3.7,
@@ -194,7 +203,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
   const entryMode = entryRules !== undefined;
-  const countrySelection = useRef(entryMode || flightSelection);
+  const regionSelection = useRef(false);
   const painted = useRef<string[]>([]);
   const previous = useRef<Place | null>(null);
   const globeBlend = useRef(1);
@@ -203,7 +212,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   const [mapError, setMapError] = useState("");
   const [cityError, setCityError] = useState(false);
   select.current = onPick;
-  countrySelection.current = entryMode || flightSelection;
+  regionSelection.current = !flightSelection && (!entryMode || entryRules.some(({ country }) => country.kind === "region"));
 
   useEffect(() => {
     if (!container.current) return;
@@ -239,7 +248,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
         const nearby = dots.length && current.queryRenderedFeatures(area, { layers: dots })[0];
         if (nearby) return nearby;
       }
-      const boundaries = (countrySelection.current ? ["countries-fill"] : ["regions-fill", "countries-fill"])
+      const boundaries = (regionSelection.current ? ["regions-fill", "countries-fill"] : ["countries-fill"])
         .filter((layer) => current.getLayer(layer));
       return boundaries.length ? current.queryRenderedFeatures(point, { layers: boundaries })[0] : undefined;
     };
@@ -327,17 +336,15 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   useEffect(() => {
     const current = map.current;
     if (!ready || !current) return;
-    let land: string | ExpressionSpecification = journalLand;
-    if (entryRules) {
-      const [first, ...others] = entryRules;
-      land = first ? [
-        "match", ["get", "place_id"], first.country_id, entryStyles[first.mode].color,
-        ...others.flatMap(({ country_id, mode }) => [country_id, entryStyles[mode].color]),
-        entryStyles.unknown.color,
-      ] : entryStyles.unknown.color;
-    }
-    current.setPaintProperty("countries-fill", "fill-color", land);
-    for (const layer of DETAIL_LAYERS) current.setLayoutProperty(layer, "visibility", entryMode ? "none" : "visible");
+    const territories = entryRules?.filter(({ country }) => country.kind === "region") ?? [];
+    current.setPaintProperty("countries-fill", "fill-color", entryRules
+      ? entryLand(entryRules.filter(({ country }) => country.kind === "country")) : journalLand);
+    current.setLayoutProperty("region-lines", "visibility", entryMode ? "none" : "visible");
+    current.setLayoutProperty("regions-fill", "visibility", entryMode && !territories.length ? "none" : "visible");
+    current.setFilter("regions-fill", territories.length
+      ? ["in", ["get", "place_id"], ["literal", territories.map(({ country_id }) => country_id)]] : undefined);
+    current.setPaintProperty("regions-fill", "fill-color", entryMode ? entryLand(territories) : journalRegions);
+    current.setPaintProperty("regions-fill", "fill-opacity", entryMode ? 1 : journalRegionOpacity);
   }, [entryMode, entryRules, ready]);
 
   useEffect(() => {
@@ -404,6 +411,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       <ul className="map-key" aria-label="Условные обозначения">
         {(entryMode ? keys : [{ label: "Посещено", color: visitedLand }]).map(({ label, color }) =>
           <li key={label}><span className="swatch" style={{ backgroundColor: color }} />{label}</li>)}
+        {entryRules?.some(({ verified }) => !verified) && <li>Справочные данные светлее</li>}
       </ul>
       <div className="map-credits">
         <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>
