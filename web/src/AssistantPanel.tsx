@@ -1,9 +1,10 @@
 import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, placeName, type Place } from "./api";
 import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
+import { AssistantMarkdown, externalUrl } from "./AssistantMarkdown";
 import type { Trip } from "./trip";
 import "./AssistantPanel.css";
 
@@ -24,25 +25,16 @@ const russianDate = new Intl.DateTimeFormat("ru", {
 const dateLabel = (value: string) => russianDate.format(new Date(value + "T00:00:00Z"));
 
 function ReplyText({ text, citations }: Pick<Reply, "text" | "citations">) {
-  const characters = Array.from(text);
-  const inline = citations.filter((source) => source.end !== null);
-  const links = citations.filter((source) => source.end === null);
-  const pieces: ReactNode[] = [];
-  let previous = 0;
-  inline.sort((left, right) => (left.end ?? 0) - (right.end ?? 0));
-  inline.forEach((source, index) => {
-    const end = source.end ?? previous;
-    pieces.push(characters.slice(previous, end).join(""));
-    pieces.push(<a key={index} className="assistant-citation" href={source.url}
-      target="_blank" rel="noreferrer" aria-label={source.title} title={source.title}>[{index + 1}]</a>);
-    previous = end;
-  });
-  pieces.push(characters.slice(previous).join(""));
+  const links = new Map<string, string>();
+  for (const source of citations) {
+    const url = externalUrl(source.url);
+    if (url && !links.has(url)) links.set(url, source.title);
+  }
   return <>
-    {text && <p className="assistant-text">{pieces}</p>}
-    {links.length > 0 && <ul className="assistant-sources" aria-label="Источники">
-      {links.map(({ title, url }) => <li key={url}>
-        <a href={url} target="_blank" rel="noreferrer">{title} <ExternalLink size={12} /></a>
+    {text && <AssistantMarkdown text={text} />}
+    {links.size > 0 && <ul className="assistant-sources" aria-label="Источники">
+      {[...links].map(([url, title]) => <li key={url}>
+        <a href={url} target="_blank" rel="noopener noreferrer">{title} <ExternalLink size={12} /></a>
       </li>)}
     </ul>}
   </>;
@@ -267,7 +259,7 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
       {pending && <div className="assistant-turn">
         <UserMessage text={pending.text} place={pending.place} />
         {status && <p className="assistant-progress" role="status"><LoaderCircle size={15} className="spin" />{status}</p>}
-        {draftReply && <p className="assistant-text" aria-live="off">{draftReply}</p>}
+        {draftReply && <div aria-live="off"><AssistantMarkdown text={draftReply} /></div>}
       </div>}
     </div>
     <form className="assistant-composer" onSubmit={submit}>
