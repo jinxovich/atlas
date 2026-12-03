@@ -1,0 +1,179 @@
+{
+  "passport": "RU",
+  "checked_on": "2026-12-03",
+  "rules": [
+    {
+      "country_id": "country:TUR",
+      "mode": "free",
+      "stay": "До 60 дней за поездку",
+      "summary": "Для туристической поездки с обычным загранпаспортом РФ действует безвизовый въезд на срок до 60 дней.",
+      "sources": [
+        {
+          "label": "МИД Турции",
+          "url": "https://www.mfa.gov.tr/visa-information-for-foreigners.en.mfa/default.en.mfa"
+        }
+      ]
+    },
+    {
+      "country_id": "country:SRB",
+      "mode": "free",
+      "stay": "До 30 дней",
+      "summary": "С обычным загранпаспортом РФ можно въехать в Сербию без визы на срок до 30 дней.",
+      "sources": [
+        {
+          "label": "МИД Сербии",
+          "url": "https://mfa.gov.rs/en/citizens/travel-serbia/visa-regime/ruska-federacija"
+        }
+      ]
+    },
+    {
+      "country_id": "country:CHN",
+      "mode": "free",
+      "stay": "До 30 дней",
+      "summary": "Безвизовый режим для туризма действует до 31 декабря 2027 года. Для более длительного пребывания проверь условия получения визы.",
+      "valid_through": "2027-12-31",
+      "sources": [
+        {
+          "label": "Посольство Китая в России",
+          "url": "https://ru.china-embassy.gov.cn/rus/fyrth/wjbfyr/202605/t20260522_11915772.htm"
+        }
+      ]
+    },
+    {
+      "country_id": "country:VNM",
+      "mode": "free",
+      "stay": "До 45 дней со дня въезда",
+      "summary": "Для туристической поездки действует безвизовый въезд. Решение правительства действует по 14 марта 2028 года.",
+      "valid_through": "2028-03-14",
+      "sources": [
+        {
+          "label": "Правительство Вьетнама",
+          "url": "https://en.baochinhphu.vn/viet-nam-waives-visas-for-citizens-from-12-countries-until-march-2028-111250308085955058.htm"
+        }
+      ]
+    },
+    {
+      "country_id": "country:HKG",
+      "mode": "free",
+      "stay": "До 14 дней",
+      "summary": "У Гонконга свои условия въезда. С обычным загранпаспортом РФ для визита до 14 дней виза не нужна.",
+      "sources": [
+        {
+          "label": "Иммиграционная служба Гонконга",
+          "url": "https://www.immd.gov.hk/eng/services/visas/visit-transit/visit-visa-entry-permit.html"
+        }
+      ]
+    },
+    {
+      "country_id": "country:TWN",
+      "mode": "evisa",
+      "stay": "До 30 дней",
+      "summary": "Подай заявление на электронную визу до вылета. Для обычных загранпаспортов РФ программа действует по 6 июля 2027 года. Электронная виза подходит для одного въезда.",
+      "valid_from": "2026-07-07",
+      "valid_through": "2027-07-06",
+      "sources": [
+        {
+          "label": "BOCA · требования к паспорту",
+          "url": "https://www.boca.gov.tw/cp-181-8052-16e25-2.html"
+        },
+        {
+          "label": "BOCA · сроки и цели поездки",
+          "url": "https://www.boca.gov.tw/cp-181-569-456f1-2.html"
+        }
+      ]
+    },
+    {
+      "country_id": "country:MNE",
+      "mode": "visa",
+      "summary": "С 1 ноября 2026 года владельцам обычных загранпаспортов РФ нужна виза. Возможные исключения проверь в разъяснении правительства.",
+      "valid_from": "2026-11-01",
+      "sources": [
+        {
+          "label": "Правительство Черногории",
+          "url": "https://www.gov.me/clanak/izmjene-viznog-rezima-koje-se-primjenjuju-od-1-novembra-2026-godine-servisne-informacije"
+        }
+      ]
+    },
+    {
+      "country_id": "country:SGP",
+      "mode": "visa",
+      "summary": "Подай заявление на визу до поездки. Иммиграционная служба Сингапура публикует требования к документам и каналы подачи.",
+      "sources": [
+        {
+          "label": "Иммиграционная служба Сингапура",
+          "url": "https://www.ica.gov.sg/information-and-e-services/entry-and-departure/entering-singapore/visa-guidelines"
+        }
+      ]
+    },
+    {
+      "country_id": "country:KEN",
+      "mode": "authorization",
+      "summary": "До вылета оформи туристическое электронное разрешение eTA. На официальном портале есть список документов для подачи.",
+      "sources": [
+        {
+          "label": "Иммиграционная служба Кении",
+          "url": "https://etakenya.go.ke/apply/tourist-outside-africa?type=tourist"
+        }
+      ]
+    },
+    {
+      "country_id": "country:JPN",
+      "mode": "visa",
+      "summary": "Для туризма нужно заранее получить краткосрочную визу. Список документов и способ подачи уточни в японском консульстве по месту проживания.",
+      "sources": [
+        {
+          "label": "МИД Японии · список документов для граждан РФ",
+          "url": "https://www.mofa.go.jp/files/000130342.pdf"
+        },
+        {
+          "label": "МИД Японии · подача заявления",
+          "url": "https://www.mofa.go.jp/j_info/visit/visa/index.html"
+        }
+      ]
+    },
+    {
+      "country_id": "country:GEO",
+      "mode": "free",
+      "stay": "До одного года",
+      "summary": "Туристам нужна медицинская страховка и страховка от несчастных случаев на весь срок поездки. Минимальное покрытие — 30 000 лари.",
+      "sources": [
+        {
+          "label": "Правительство Грузии · постановление № 255",
+          "url": "https://www.matsne.gov.ge/en/document/view/2867361"
+        },
+        {
+          "label": "Консульская служба Грузии · страхование",
+          "url": "https://www.geoconsul.gov.ge/en/news/69"
+        }
+      ]
+    },
+    {
+      "country_id": "country:IDN",
+      "mode": "arrival",
+      "stay": "До 30 дней при первом оформлении",
+      "summary": "На разрешённых пунктах въезда можно оформить визу по прибытии. Её также можно получить онлайн до вылета. На момент въезда паспорт должен действовать ещё не менее шести месяцев.",
+      "sources": [
+        {
+          "label": "Посольство Индонезии в России",
+          "url": "https://kemlu.go.id/en/moscow/pelayanan-perwakilan/visa/visa-on-arrival-voa"
+        }
+      ]
+    },
+    {
+      "country_id": "country:ISR",
+      "mode": "authorization",
+      "stay": "До 90 дней за визит",
+      "summary": "До вылета нужно получить электронное разрешение ETA-IL.",
+      "sources": [
+        {
+          "label": "МИД Израиля · условия ETA-IL",
+          "url": "https://embassies.gov.il/saintpetersburg/ru/node/8067"
+        },
+        {
+          "label": "Управление народонаселения и миграции",
+          "url": "https://israel-entry.piba.gov.il/"
+        }
+      ]
+    }
+  ]
+}
