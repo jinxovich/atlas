@@ -6,14 +6,16 @@ from secrets import token_urlsafe
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from openai import AsyncOpenAI
 from sqlalchemy.orm import Session
 
-from trip_jinx import entry, flight_search
+from trip_jinx import assistant, entry, flight_search
 from trip_jinx.auth import COOKIE, password_hasher, token_hash
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
@@ -545,3 +547,188 @@ def test_mutations_reject_other_origins(app):
         )
         assert result.status_code == 403
         assert client.get("/api/journal").json()["entries"] == []
+
+
+def assistant_events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    return [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def test_assistant_requires_account_and_configured_provider(app):
+    client = TestClient(app)
+    message = {"id": str(uuid4()), "message": "Спланируй поездку"}
+    assert client.get("/api/assistant").status_code == 401
+    assert client.post("/api/assistant", json=message).status_code == 401
+    assert log_in(client).status_code == 200
+    assert client.get("/api/assistant").json() == {"enabled": False, "turns": []}
+    assert client.post("/api/assistant", json=message).status_code == 503
+
+
+def test_assistant_runs_tools_and_persists_only_complete_account_turns(
+    app, flight_catalog, monkeypatch
+):
+    app.state.settings = replace(
+        app.state.settings, openai_api_key="test-key", openai_model="test-model"
+    )
+    requests = []
+    departure = date.today() + timedelta(days=14)
+    reply = "Собрал маршрут. Перелёт можно проверить в Aviasales."
+
+    def call(name, arguments):
+        return {
+            "id": "fc_" + name,
+            "call_id": "call_" + name,
+            "type": "function_call",
+            "name": name,
+            "arguments": json.dumps(arguments),
+            "status": "completed",
+        }
+
+    def mock_responses(request):
+        assert request.url.path == "/v1/responses"
+        body = json.loads(request.content)
+        assert not body["store"]
+        requests.append(body)
+        if len(requests) == 1:
+            assert body["model"] == "test-model"
+            assert any(tool["type"] == "web_search" for tool in body["tools"])
+            context = json.loads(body["input"][-1]["content"])
+            assert context["выбрано_на_карте"]["id"] == "city:IST"
+            assert context["сообщение"] == "Хочу в Стамбул"
+            output = [
+                call(
+                    "find_flights",
+                    {
+                        "origin_iata": "JFK",
+                        "destination_id": None,
+                        "departure": departure.isoformat(),
+                        "return_on": None,
+                        "adults": 2,
+                    },
+                ),
+                call(
+                    "show_itinerary",
+                    {
+                        "title": "Стамбул на выходные",
+                        "days": [
+                            {
+                                "title": "Прогулка",
+                                "stops": [
+                                    {
+                                        "name": "Стамбул",
+                                        "detail": "Оставь время на прогулку.",
+                                        "place_id": "city:IST",
+                                    },
+                                    {
+                                        "name": "Вечерняя прогулка",
+                                        "detail": "Выбери район рядом с отелем.",
+                                        "place_id": "city:unknown",
+                                    },
+                                ],
+                            }
+                        ],
+                    },
+                ),
+            ]
+        elif len(requests) == 2:
+            flight = next(
+                json.loads(item["output"])
+                for item in body["input"]
+                if item.get("call_id") == "call_find_flights"
+                and item["type"] == "function_call_output"
+            )
+            assert flight["results"]["status"] == "unconfigured"
+            assert flight["adults"] == 2
+            assert flight["results"]["alternatives"][0]["url"] == (
+                f"https://www.aviasales.ru/search/JFK{departure:%d%m}IST2"
+            )
+            output = [
+                {
+                    "type": "message",
+                    "id": "msg_fixture",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": reply,
+                            "annotations": [
+                                {
+                                    "type": "url_citation",
+                                    "url": "https://www.aviasales.ru/",
+                                    "title": "Aviasales",
+                                    "start_index": 17,
+                                    "end_index": len(reply),
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        else:
+            assert body["input"][-2]["role"] == "assistant"
+            assert "Стамбул на выходные" in body["input"][-2]["content"]
+            return httpx.Response(503, json={"error": {"message": "Unavailable"}})
+
+        event = {
+            "type": "response.completed",
+            "response": {
+                "id": f"resp_{len(requests)}",
+                "status": "completed",
+                "output": output,
+                "object": "response",
+            },
+        }
+        return httpx.Response(
+            200,
+            text="data: " + json.dumps(event) + "\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    def model_client(**kwargs):
+        return AsyncOpenAI(
+            http_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(mock_responses)
+            ),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(assistant, "AsyncOpenAI", model_client)
+    owner = TestClient(app)
+    assert log_in(owner).status_code == 200
+    message = {
+        "id": str(uuid4()),
+        "message": "Хочу в Стамбул",
+        "place_id": "city:IST",
+    }
+    events = assistant_events(owner.post("/api/assistant", json=message))
+    assert {item["text"] for item in events if item["type"] == "status"} >= {
+        "Проверяю перелёты в Aviasales…",
+        "Собираю маршрут…",
+    }
+    assert events[-1]["type"] == "done"
+    turn = events[-1]["turn"]
+    assert turn["place"]["id"] == "city:IST"
+    assert turn["reply"]["text"] == reply
+    assert turn["reply"]["citations"][0]["url"] == "https://www.aviasales.ru/"
+    stops = turn["reply"]["itinerary"]["days"][0]["stops"]
+    assert [stop["place_id"] for stop in stops] == ["city:IST", None]
+    assert assistant_events(owner.post("/api/assistant", json=message)) == [events[-1]]
+    assert len(requests) == 2
+
+    failed = {"id": str(uuid4()), "message": "Проверь другой день"}
+    assert (
+        assistant_events(owner.post("/api/assistant", json=failed))[-1]["type"]
+        == "error"
+    )
+    assert len(requests) == 3
+    assert owner.get("/api/assistant").json() == {"enabled": True, "turns": [turn]}
+
+    guest = TestClient(app)
+    assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+    assert guest.get("/api/assistant").json() == {"enabled": True, "turns": []}
