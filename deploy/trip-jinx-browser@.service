@@ -1,0 +1,28 @@
+[Unit]
+Description=Read a public page with Trip Jinx Chromium
+
+[Service]
+Type=exec
+DynamicUser=yes
+ExecStart=/opt/trip-jinx-browser/.venv/bin/python /opt/trip-jinx-browser/browser_worker.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+Environment=HOME=/tmp
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/trip-jinx-browser/engines
+Environment="RES_OPTIONS=attempts:1 timeout:2"
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/trip-jinx
+BindReadOnlyPaths=/opt/trip-jinx-browser/resolv.conf:/etc/resolv.conf
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.0.0.0/24 192.0.2.0/24 192.168.0.0/16 198.18.0.0/15 198.51.100.0/24 203.0.113.0/24 240.0.0.0/4 fc00::/7 fec0::/10 2001:db8::/32 ::/96 ::ffff:0:0/96
+RuntimeMaxSec=24s
+TimeoutStopSec=3s
+MemoryMax=650M
+TasksMax=128
+CollectMode=inactive-or-failed

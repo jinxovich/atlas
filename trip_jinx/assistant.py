@@ -242,7 +242,26 @@ TOOL_STATUS = {
     "find_places": "Ищу места в атласе…",
     "show_itinerary": "Собираю маршрут…",
     "search_web": "Проверяю источники…",
+    "read_page": "Открываю страницу в Chromium…",
 }
+
+
+def trip_instructions(tools: AssistantTools) -> str:
+    prompt = f"{INSTRUCTIONS}\nСегодня {date.today().isoformat()}."
+    if tools.settings.browser_socket:
+        prompt += (
+            "\nКогда просят прочитать конкретную публичную страницу, открой её через "
+            "read_page. Можно открыть страницу из результата поиска для проверки "
+            "расписания или других подробностей. Опирайся на видимый текст и укажи источник."
+        )
+    return prompt
+
+
+def remember_opened_page(result: dict, sources: dict[str, Citation]) -> None:
+    if "url" in result:
+        citation = cite(result["url"], result["title"])
+        if citation:
+            sources[citation.url] = citation
 
 
 type FinishTurn = Callable[[Reply], Awaitable[Turn]]
@@ -275,9 +294,9 @@ async def generate_openai(
             response = None
             stream = await client.responses.create(
                 model=tools.settings.openai_model,
-                instructions=f"{INSTRUCTIONS}\nСегодня {date.today().isoformat()}.",
+                instructions=trip_instructions(tools),
                 input=messages,
-                tools=RESPONSE_TOOLS,
+                tools=tools.available(RESPONSE_TOOLS),
                 include=[
                     "reasoning.encrypted_content",
                     "web_search_call.action.sources",
@@ -312,9 +331,11 @@ async def generate_openai(
                             consulted[citation.url] = citation
             if not calls:
                 text, inline = reply_text(response)
-                yield await complete_reply(
-                    tools, text, inline or list(consulted.values())[:6], finish
-                )
+                cited_urls = {citation.url for citation in inline}
+                extra = [
+                    source for url, source in consulted.items() if url not in cited_urls
+                ]
+                yield await complete_reply(tools, text, [*inline, *extra[:6]], finish)
                 return
 
             messages.extend(response.output)
@@ -323,6 +344,8 @@ async def generate_openai(
                 result = await run_in_threadpool(
                     tools.execute, call.name, call.arguments
                 )
+                if call.name == "read_page":
+                    remember_opened_page(result, consulted)
                 messages.append(
                     {
                         "type": "function_call_output",
@@ -363,7 +386,7 @@ async def generate_selectel(
     tools: AssistantTools, messages: list, finish: FinishTurn
 ) -> AsyncIterator[str]:
     instructions = (
-        f"{INSTRUCTIONS}\nСегодня {date.today().isoformat()}.\n"
+        f"{trip_instructions(tools)}\n"
         "Для веб-поиска используй search_web, когда пользователь просит проверить "
         "актуальные сведения или нужны источники для конкретного факта. Простые вопросы, "
         "уточнения и поиск перелётов выполняй по данным карты и инструментов атласа. "
@@ -373,7 +396,8 @@ async def generate_selectel(
     messages = [{"role": "system", "content": instructions}, *messages]
     model = tools.settings.selectel_model
     searched = False
-    citations: list[Citation] = []
+    consulted: dict[str, Citation] = {}
+    definitions = tools.available(SELECTEL_TOOLS)
     async with AsyncOpenAI(
         api_key=tools.settings.selectel_api_key,
         base_url=SELECTEL_BASE_URL,
@@ -382,11 +406,13 @@ async def generate_selectel(
     ) as client:
         for _ in range(7):
             reply = ChatRound()
-            async for text in reply.stream(client, model, messages, SELECTEL_TOOLS):
+            async for text in reply.stream(client, model, messages, definitions):
                 yield event("delta", text=text)
             text = "".join(reply.text)
             if not reply.calls and reply.finish_reason == "stop":
-                yield await complete_reply(tools, text, citations, finish)
+                yield await complete_reply(
+                    tools, text, list(consulted.values()), finish
+                )
                 return
             calls = list(reply.calls.values())
             if (
@@ -423,6 +449,11 @@ async def generate_selectel(
                     else:
                         searched = True
                         result, citations = await selectel_search(client, model, query)
+                        consulted.update(
+                            (citation.url, citation) for citation in citations
+                        )
+                if call.name == "read_page":
+                    remember_opened_page(result, consulted)
                 messages.append(
                     {
                         "role": "tool",

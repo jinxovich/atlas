@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 from sqlalchemy.orm import Session
 
-from trip_jinx import assistant, entry, flight_search
+from trip_jinx import assistant, assistant_tools, entry, flight_search
 from trip_jinx.auth import COOKIE, password_hasher, token_hash
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
@@ -740,11 +740,21 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
     app, flight_catalog, monkeypatch
 ):
     app.state.settings = replace(
-        app.state.settings, selectel_api_key="test-selectel", openai_api_key="other-key"
+        app.state.settings,
+        selectel_api_key="test-selectel",
+        openai_api_key="other-key",
+        browser_socket="fixture.sock",
     )
     departure = (date.today() + timedelta(days=14)).isoformat()
     query = "Стамбул официальный туристический портал"
     transcript = []
+
+    def fixture_page(socket_path, url):
+        assert socket_path == "fixture.sock"
+        assert url == "https://visit.istanbul/museums"
+        return {"url": url, "title": "Museums", "text": "Я прочитал страницу."}
+
+    monkeypatch.setattr(assistant_tools, "read_public_page", fixture_page)
 
     def function_part(index, name, arguments, call_id):
         return {
@@ -778,6 +788,7 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
                 "find_flights",
                 "show_itinerary",
                 "search_web",
+                "read_page",
             }
             assert (
                 json.loads(body["messages"][-1]["content"])["выбрано_на_карте"]["id"]
@@ -804,6 +815,12 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
                                 "search_web",
                                 json.dumps({"query": query}),
                                 "call_web",
+                            ),
+                            function_part(
+                                2,
+                                "read_page",
+                                json.dumps({"url": "https://visit.istanbul/museums"}),
+                                "call_page",
                             ),
                         ]
                     }
@@ -845,7 +862,9 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
                 },
             )
         assert len(transcript) == 3 and "plugins" not in body
-        flight, web = body["messages"][-2:]
+        flight, web, page = body["messages"][-3:]
+        assert page["tool_call_id"] == "call_page"
+        assert json.loads(page["content"])["text"] == "Я прочитал страницу."
         assert flight["tool_call_id"] == "call_flights"
         assert json.loads(flight["content"])["results"]["status"] == "unconfigured"
         assert web["tool_call_id"] == "call_web"
@@ -882,5 +901,6 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
     assert reply["text"] == "Перелёты и источники готовы."
     assert reply["flights"][0]["origin"] == "JFK"
     assert reply["citations"] == [
-        {"title": "Visit Istanbul", "url": "https://visit.istanbul/", "end": None}
+        {"title": "Visit Istanbul", "url": "https://visit.istanbul/", "end": None},
+        {"title": "Museums", "url": "https://visit.istanbul/museums", "end": None},
     ]

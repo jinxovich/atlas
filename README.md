@@ -42,6 +42,8 @@ uv run uvicorn trip_jinx.main:app --env-file .env
 
 Для Trip Supporter задай `SELECTEL_API_KEY` в окружении FastAPI. `SELECTEL_MODEL` по умолчанию равен `deepseek/deepseek-v4.1-flash-1017`. Потоковые ответы и вызовы инструментов проходят через Selectel AI Router. Рассуждения отключены, веб-поиск запускается отдельным вызовом по необходимости. Если задан только `OPENAI_API_KEY`, чат использует OpenAI Responses API с `OPENAI_MODEL`. История сохраняется в базе отдельно для каждого аккаунта. [Документация Selectel AI Router](https://docs.selectel.ru/ai-router/)
 
+Chromium для чтения публичных страниц запускается через отдельный Unix-сокет. На VPS запусти `sudo bash deploy/bootstrap-browser.sh`, затем задай `BROWSER_SOCKET=/run/trip-jinx-browser.sock` в окружении FastAPI. Chromium работает по запросу в отдельной службе с ограничениями сети и без доступа к окружению приложения.
+
 ## Выпуск
 
 GitHub Actions проверяет Python, миграции PostgreSQL и сборку PWA на каждой ветке. Push в `main` после слияния запускает подготовку каталога и автоматическую выкладку. Принимающий скрипт проверяет здоровье новой версии и возвращает предыдущую при ошибке запуска.
