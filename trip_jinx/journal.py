@@ -12,13 +12,13 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from .auth import require_owner
+from .auth import CurrentAccount, require_account
 from .db import Db
 from .models import Mark, Place, Visit
 
 PlaceKind = Literal["country", "region", "city", "airport"]
 KINDS = ("country", "region", "city", "airport")
-router = APIRouter(prefix="/api", dependencies=[Depends(require_owner)])
+router = APIRouter(prefix="/api", dependencies=[Depends(require_account)])
 
 
 def normalize(value: str) -> str:
@@ -127,15 +127,18 @@ def place_detail(place_id: str, db: Db):
 
 
 @router.get("/journal")
-def journal(db: Db) -> Journal:
+def journal(db: Db, account: CurrentAccount) -> Journal:
     entries: dict[str, JournalEntry] = {}
-    for place in db.scalars(select(Place).join(Mark, Mark.place_id == Place.id)):
+    for place in db.scalars(
+        select(Place).join(Mark).where(Mark.account_id == account.id)
+    ):
         entries[place.id] = JournalEntry(
             place=PlaceInfo.model_validate(place), marked=True
         )
     visits = db.execute(
         select(Visit, Place)
         .join(Place, Visit.place_id == Place.id)
+        .where(Visit.account_id == account.id)
         .order_by(Visit.date.desc().nulls_last(), Visit.created_at.desc(), Visit.id)
     )
     for visit, place in visits:
@@ -171,33 +174,38 @@ def journal(db: Db) -> Journal:
 def insert_once(db: Session, model, values: dict, key: str) -> None:
     insert = postgres_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
     db.execute(
-        insert(model).values(**values).on_conflict_do_nothing(index_elements=[key])
+        insert(model)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=["account_id", key])
     )
 
 
 @router.put("/journal/marks/{place_id}", status_code=204)
-def add_mark(place_id: str, db: Db):
+def add_mark(place_id: str, db: Db, account: CurrentAccount):
     known_place(db, place_id)
-    insert_once(db, Mark, {"place_id": place_id}, "place_id")
+    insert_once(db, Mark, {"account_id": account.id, "place_id": place_id}, "place_id")
     db.commit()
 
 
 @router.delete("/journal/marks/{place_id}", status_code=204)
-def remove_mark(place_id: str, db: Db):
-    db.execute(delete(Mark).where(Mark.place_id == place_id))
+def remove_mark(place_id: str, db: Db, account: CurrentAccount):
+    db.execute(
+        delete(Mark).where(Mark.account_id == account.id, Mark.place_id == place_id)
+    )
     db.commit()
 
 
 @router.post(
     "/journal/places/{place_id}/visits", response_model=VisitInfo, status_code=201
 )
-def add_visit(place_id: str, payload: NewVisit, db: Db):
+def add_visit(place_id: str, payload: NewVisit, db: Db, account: CurrentAccount):
     known_place(db, place_id)
     visit_id = str(payload.id)
     insert_once(
         db,
         Visit,
         {
+            "account_id": account.id,
             "id": visit_id,
             "place_id": place_id,
             "date": payload.date,
@@ -205,7 +213,7 @@ def add_visit(place_id: str, payload: NewVisit, db: Db):
         },
         "id",
     )
-    visit = db.get(Visit, visit_id)
+    visit = db.get(Visit, (account.id, visit_id))
     if visit is None or visit.place_id != place_id:
         raise HTTPException(409, "Эта запись уже связана с другим местом.")
     result = VisitInfo.model_validate(visit)
@@ -214,8 +222,8 @@ def add_visit(place_id: str, payload: NewVisit, db: Db):
 
 
 @router.patch("/journal/visits/{visit_id}", response_model=VisitInfo)
-def edit_visit(visit_id: UUID, payload: VisitDate, db: Db):
-    visit = db.get(Visit, str(visit_id))
+def edit_visit(visit_id: UUID, payload: VisitDate, db: Db, account: CurrentAccount):
+    visit = db.get(Visit, (account.id, str(visit_id)))
     if visit is None:
         raise HTTPException(404, "Визит не найден.")
     visit.date = payload.date
@@ -225,6 +233,8 @@ def edit_visit(visit_id: UUID, payload: VisitDate, db: Db):
 
 
 @router.delete("/journal/visits/{visit_id}", status_code=204)
-def remove_visit(visit_id: UUID, db: Db):
-    db.execute(delete(Visit).where(Visit.id == str(visit_id)))
+def remove_visit(visit_id: UUID, db: Db, account: CurrentAccount):
+    db.execute(
+        delete(Visit).where(Visit.account_id == account.id, Visit.id == str(visit_id))
+    )
     db.commit()

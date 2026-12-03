@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
 
-from .auth import require_owner
+from .auth import require_account
 from .db import Db
 from .journal import PlaceInfo
 from .models import Place
@@ -14,7 +14,7 @@ from .models import Place
 Mode = Literal["free", "visa", "evisa", "arrival", "authorization"]
 REVIEW_INTERVAL = timedelta(days=90)
 TRAVEL_CENTRE = "https://www.iatatravelcentre.com/"
-router = APIRouter(prefix="/api/entry", dependencies=[Depends(require_owner)])
+router = APIRouter(prefix="/api/entry", dependencies=[Depends(require_account)])
 
 
 class Source(BaseModel):

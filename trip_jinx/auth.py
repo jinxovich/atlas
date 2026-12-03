@@ -1,22 +1,24 @@
 from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from secrets import compare_digest, token_urlsafe
+from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
+from typing import Annotated
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
 from .db import Db
-from .models import LoginSession
+from .models import Account, LoginSession
 
 COOKIE = "trip_jinx_session"
 SESSION_LIFETIME = timedelta(days=30)
 password_hasher = PasswordHasher()
+dummy_password_hash = password_hasher.hash(token_urlsafe(32))
 router = APIRouter(prefix="/api/auth")
 
 
@@ -53,19 +55,24 @@ def token_hash(token: str) -> str:
     return sha256(token.encode()).hexdigest()
 
 
-def require_owner(request: Request, db: Db) -> str:
+def require_account(request: Request, db: Db) -> Account:
     token = request.cookies.get(COOKIE)
     if not token or len(token) != 43:
         raise HTTPException(401, "Войди в журнал.")
-    session = db.scalar(
-        select(LoginSession).where(
+    account = db.scalar(
+        select(Account)
+        .join(LoginSession)
+        .where(
             LoginSession.token_hash == token_hash(token),
             LoginSession.expires_at > datetime.now(UTC),
         )
     )
-    if session is None:
+    if account is None:
         raise HTTPException(401, "Войди в журнал.")
-    return request.app.state.settings.owner_username
+    return account
+
+
+CurrentAccount = Annotated[Account, Depends(require_account)]
 
 
 @router.post("/login")
@@ -74,18 +81,17 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
     attempts = request.app.state.login_attempts
     address = request.client.host if request.client else "unknown"
     attempts.check(address)
-    valid_password = False
-    if settings.owner_password_hash:
-        try:
-            valid_password = password_hasher.verify(
-                settings.owner_password_hash, payload.password
-            )
-        except (InvalidHashError, VerificationError):
-            pass
-    valid_name = compare_digest(
-        payload.username.encode(), settings.owner_username.encode()
-    )
-    if not (valid_name and valid_password):
+    account = db.scalar(select(Account).where(Account.username == payload.username))
+    account_hash = account.password_hash if account else None
+    if account and account.username == settings.owner_username and account_hash is None:
+        account_hash = settings.owner_password_hash
+    try:
+        valid_password = password_hasher.verify(
+            account_hash or dummy_password_hash, payload.password
+        )
+    except (InvalidHashError, VerificationError):
+        valid_password = False
+    if account is None or not account_hash or not valid_password:
         raise HTTPException(401, "Проверь логин и пароль.")
 
     now = datetime.now(UTC)
@@ -97,7 +103,11 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
             delete(LoginSession).where(LoginSession.token_hash == token_hash(old_token))
         )
     db.add(
-        LoginSession(token_hash=token_hash(token), expires_at=now + SESSION_LIFETIME)
+        LoginSession(
+            token_hash=token_hash(token),
+            account_id=account.id,
+            expires_at=now + SESSION_LIFETIME,
+        )
     )
     db.commit()
     attempts.clear(address)
@@ -109,12 +119,12 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
         secure=settings.secure_cookie,
         samesite="strict",
     )
-    return {"username": settings.owner_username}
+    return {"username": account.username}
 
 
 @router.get("/session")
-def session(request: Request, db: Db):
-    return {"username": require_owner(request, db)}
+def session(account: CurrentAccount):
+    return {"username": account.username}
 
 
 @router.post("/logout", status_code=204)
