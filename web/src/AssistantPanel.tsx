@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ExternalLink, LoaderCircle, MapPin, MessageCircle, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, placeName, type Place } from "./api";
 import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
@@ -119,7 +119,23 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
 
   useEffect(() => {
     if (open && log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [open, history, pending, status, draftReply]);
+  }, [open, visible, history, pending, status, draftReply]);
+
+  useLayoutEffect(() => {
+    const textarea = input.current;
+    if (!textarea) return;
+    const resize = () => {
+      const scrollTop = textarea.scrollTop;
+      textarea.style.height = "auto";
+      const border = textarea.offsetHeight - textarea.clientHeight;
+      textarea.style.height = (textarea.scrollHeight + border) + "px";
+      textarea.scrollTop = scrollTop;
+      if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [message, open, visible]);
 
   function close() {
     setOpen(false);
@@ -233,7 +249,7 @@ export function AssistantPanel({ visible, selected, showError, onPlace }: Props)
       </div>}
       {error && <p role="alert" className="assistant-error">{error}</p>}
       <div className="assistant-input-row">
-        <textarea rows={2} ref={input} value={message} maxLength={3000} placeholder="Спланируй поездку…"
+        <textarea rows={1} ref={input} value={message} maxLength={3000} placeholder="Спланируй поездку…"
           aria-label="Сообщение для Trip Supporter" disabled={!history?.enabled || Boolean(pending)}
           onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {

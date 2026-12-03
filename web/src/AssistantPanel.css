@@ -25,7 +25,7 @@
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   bottom: 15px;
-  width: min(415px, calc(100vw - 30px));
+  width: min(480px, calc(100vw - 30px));
   height: min(640px, calc(100dvh - var(--header-height) - 30px));
   border: 1px solid var(--rule);
   border-radius: 7px;
@@ -33,6 +33,13 @@
   color: var(--text);
   background: var(--plain);
   box-shadow: 0 8px 30px #243b3028;
+  transform-origin: bottom right;
+  animation: assistant-open 190ms cubic-bezier(.2, .75, .3, 1) both;
+}
+
+@keyframes assistant-open {
+  from { opacity: 0; transform: translateY(9px) scale(.985); }
+  to { opacity: 1; transform: none; }
 }
 
 .assistant-header {
@@ -188,6 +195,9 @@
 .assistant-input-row textarea {
   flex: 1;
   min-width: 0;
+  min-height: 44px;
+  max-height: min(170px, 28dvh);
+  overflow-y: auto;
   resize: none;
   padding: 8px 9px;
   border: 1px solid var(--rule);
@@ -230,7 +240,12 @@
     width: 100%;
     height: min(720px, 85dvh);
     border-radius: 10px 10px 0 0;
+    transform-origin: bottom center;
   }
   .assistant-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .dashboard:has(.assistant-launch) { padding-bottom: 62px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-panel { animation: none; }
 }
