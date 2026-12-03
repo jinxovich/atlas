@@ -5,6 +5,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AtlasMap } from "./AtlasMap";
+import { AssistantPanel } from "./AssistantPanel";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { EntryPanel } from "./EntryPanel";
 import type { DestinationRule, EntryGuide } from "./entry";
@@ -175,13 +176,13 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     return () => controller.abort();
   }, [passport, view, guideRetry, showError]);
 
-  function choose(place: Place) {
+  function choose(place: Place, scrollToDetails = true) {
     ++pickVersion.current;
     setSelected(place);
     setDraft(null);
     setNotice("");
     if (place.kind === "region") setShowFlights(false);
-    if (window.matchMedia("(max-width: 760px)").matches) {
+    if (scrollToDetails && window.matchMedia("(max-width: 760px)").matches) {
       window.setTimeout(() => sidePanel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
     }
   }
@@ -201,11 +202,11 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     }
   }
 
-  async function pick(id: string) {
+  async function pick(id: string, scrollToDetails = true) {
     const version = ++pickVersion.current;
     try {
       const place = await api<Place>("/places/" + encodeURIComponent(id));
-      if (version === pickVersion.current) choose(place);
+      if (version === pickVersion.current) choose(place, scrollToDetails);
     } catch (error) {
       if (version === pickVersion.current) showError(error, setNotice);
     }
@@ -288,7 +289,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
         </div>
       </header>
 
-      <div className="workspace">
+      <div className={view === "places" ? "workspace has-assistant" : "workspace"}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : "Места и визиты"}>
           {showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
@@ -410,6 +411,10 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
         <AtlasMap journal={journal} selected={selected} onPick={pick}
           flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
       </div>
+      <AssistantPanel visible={view === "places"} selected={selected} showError={showError} onPlace={(id) => {
+        void pick(id, false);
+        if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
+      }} />
     </main>
   );
 }

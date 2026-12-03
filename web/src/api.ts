@@ -41,7 +41,7 @@ export class RequestError extends Error {
   }
 }
 
-export async function api<T>(path: string, request: RequestInit = {}): Promise<T> {
+export async function apiResponse(path: string, request: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     response = await fetch("/api" + path, {
@@ -58,6 +58,11 @@ export async function api<T>(path: string, request: RequestInit = {}): Promise<T
     if (response.status === 422 && typeof body?.detail !== "string") message = "Проверь введённые данные.";
     throw new RequestError(message, response.status);
   }
+  return response;
+}
+
+export async function api<T>(path: string, request: RequestInit = {}): Promise<T> {
+  const response = await apiResponse(path, request);
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }

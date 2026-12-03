@@ -30,7 +30,7 @@ interface FlightOffer {
   search_url: string | null;
 }
 
-interface FlightResults {
+export interface FlightResults {
   status: "offers" | "empty" | "unconfigured" | "unavailable";
   offers: FlightOffer[];
   currency: string;
@@ -162,6 +162,37 @@ function OfferCard({ offer, price }: { offer: FlightOffer; price: string }) {
   </article>;
 }
 
+export function FlightResultsPanel({ result, origin }: { result: FlightResults; origin?: string }) {
+  const pricedAirports = new Set(result.offers.filter((offer) => offer.search_url).map(({ destination }) => destination));
+  const extraLinks = result.alternatives.filter(({ airport }) => !pricedAirports.has(airport));
+  const prices = new Intl.NumberFormat("ru", {
+    style: "currency", currency: result.currency, maximumFractionDigits: 0,
+  });
+
+  return <div className="flight-results">
+    {result.status === "offers" ? <>
+      <div className="flight-result-title">
+        <h2>Недавно найденные цены</h2>
+        <span>Aviasales</span>
+      </div>
+      <p className="empty">Цены за один билет из поисков за последние 48 часов.</p>
+      {result.offers.map((offer, index) => <OfferCard key={index} offer={offer} price={prices.format(offer.price)} />)}
+    </> : <p className="empty" role="status">
+      {result.status === "empty" ? "Свежих цен на эти даты пока нет." :
+        result.status === "unavailable" ? "Не удалось получить цены Aviasales." :
+        result.alternatives.length ? "Маршрут готов. Варианты можно посмотреть в Aviasales." :
+          "Для ссылки поиска Aviasales укажи даты в пределах ближайшего года."}
+    </p>}
+    {result.partial && <p className="empty" role="status">Для части аэропортов цены временно недоступны.</p>}
+    {extraLinks.length > 0 && <div className="flight-alternatives">
+      <span className="field-label">Посмотреть в Aviasales</span>
+      {extraLinks.map(({ airport, url }) => <a href={url} key={airport} target="_blank" rel="noreferrer">
+        {origin} → {airport} <ArrowUpRight size={14} />
+      </a>)}
+    </div>}
+  </div>;
+}
+
 export function FlightsPanel({ destination, origin, onOrigin, onBack, showError }: Props) {
   const [destinations, setDestinations] = useState<(DestinationAirports & { id: string }) | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -185,8 +216,6 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
   };
   const key = JSON.stringify(values);
   const result = search?.key === key ? search.result : null;
-  const pricedAirports = new Set(result?.offers.filter((offer) => offer.search_url).map((offer) => offer.destination));
-  const extraLinks = result?.alternatives.filter(({ airport }) => !pricedAirports.has(airport)) ?? [];
   const today = new Intl.DateTimeFormat("sv-SE", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
   useEffect(() => {
@@ -236,10 +265,6 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
     void findFlights();
   }
 
-  const price = (amount: number) => new Intl.NumberFormat("ru", {
-    style: "currency", currency: result?.currency ?? "RUB", maximumFractionDigits: 0,
-  }).format(amount);
-
   return <section className="flight-panel" aria-label="Поиск перелётов">
     <div className="panel-head flight-head">
       <button className="light-button back" type="button" onClick={onBack}><ArrowLeft size={16} /> К месту</button>
@@ -281,28 +306,7 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
       </form>}
       {searchError && <p role="alert" className="notice flight-notice">{searchError}</p>}
       {waiting && <p role="status" className="empty">Ищу цены Aviasales…</p>}
-      {result && !waiting && <div className="flight-results">
-        {result.status === "offers" ? <>
-          <div className="flight-result-title">
-            <h2>Недавно найденные цены</h2>
-            <span>Aviasales</span>
-          </div>
-          <p className="empty">Цены за один билет из поисков за последние 48 часов.</p>
-          {result.offers.map((offer, index) => <OfferCard key={index} offer={offer} price={price(offer.price)} />)}
-        </> : <p className="empty" role="status">
-          {result.status === "empty" ? "Свежих цен на эти даты пока нет." :
-            result.status === "unavailable" ? "Не удалось получить цены Aviasales." :
-            result.alternatives.length ? "Маршрут готов. Варианты можно посмотреть в Aviasales." :
-              "Для ссылки поиска Aviasales укажи даты в пределах ближайшего года."}
-        </p>}
-        {result.partial && <p className="empty" role="status">Для части аэропортов цены временно недоступны.</p>}
-        {extraLinks.length > 0 && <div className="flight-alternatives">
-          <span className="field-label">Посмотреть в Aviasales</span>
-          {extraLinks.map(({ airport, url }) => <a href={url} key={airport} target="_blank" rel="noreferrer">
-            {origin?.code} → {airport} <ArrowUpRight size={14} />
-          </a>)}
-        </div>}
-      </div>}
+      {result && !waiting && <FlightResultsPanel result={result} origin={origin?.code} />}
     </div>
   </section>;
 }
