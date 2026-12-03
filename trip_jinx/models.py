@@ -36,6 +36,7 @@ class Place(Base):
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
     code: Mapped[str | None] = mapped_column(String(24))
+    scheduled_iata: Mapped[str | None] = mapped_column(String(3), index=True)
     importance: Mapped[int] = mapped_column(BigInteger, default=0)
 
 

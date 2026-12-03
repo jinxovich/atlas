@@ -78,6 +78,7 @@ def place(
     region=None,
     aliases=(),
     importance=0,
+    scheduled_iata=None,
 ):
     terms = dict.fromkeys(
         normalize(str(term)) for term in (name, local, code, *aliases) if term
@@ -93,6 +94,7 @@ def place(
         "latitude": round(float(latitude), 5),
         "longitude": round(float(longitude), 5),
         "code": code[:24] or None,
+        "scheduled_iata": scheduled_iata,
         "importance": importance,
     }
 
@@ -201,6 +203,15 @@ def airport_rows(path, countries, airport_regions):
                     row["keywords"],
                 ),
                 importance=rankings.get(row["type"], 1),
+                scheduled_iata=(
+                    row["iata_code"]
+                    if row["scheduled_service"] == "yes"
+                    and row["type"] != "closed"
+                    and len(row["iata_code"]) == 3
+                    and row["iata_code"].isascii()
+                    and row["iata_code"].isalpha()
+                    else None
+                ),
             )
 
 
