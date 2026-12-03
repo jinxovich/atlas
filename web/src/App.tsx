@@ -1,6 +1,6 @@
 import {
   ArrowLeft, ArrowUpRight, CalendarDays, Check, ChevronRight, CircleAlert,
-  Compass, Earth, Flag, IdCard, Layers3, LoaderCircle, LogOut, Luggage, MapPin, Pencil, Plane,
+  CircleUserRound, Compass, Earth, Flag, IdCard, Layers3, LoaderCircle, Luggage, MapPin, Pencil, Plane,
   Plus, Search, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -10,6 +10,7 @@ import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, ty
 import { EntryPanel } from "./EntryPanel";
 import type { DestinationRule, EntryGuide } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
+import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
 import type { Trip } from "./trip";
 
@@ -25,7 +26,7 @@ const kinds = {
 };
 const allKinds = Object.keys(kinds) as Kind[];
 const noEntryRules: DestinationRule[] = [];
-type View = "places" | "journal" | "trips" | "entry";
+type View = "places" | "journal" | "trips" | "entry" | "profile";
 
 function Brand() {
   return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
@@ -148,7 +149,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
   useEffect(() => {
     const isEntry = view === "entry";
     const search = isEntry ? entryQuery.trim() : query;
-    if (view === "journal" || view === "trips" || (isEntry && !search)) return;
+    if (view === "journal" || view === "trips" || view === "profile" || (isEntry && !search)) return;
     const controller = new AbortController();
     setSearchError("");
     setPlaces([]);
@@ -319,14 +320,16 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
           <button aria-pressed={view === "entry"} onClick={() => switchView("entry")}><IdCard size={16} /> Въезд</button>
         </nav>
         <div className="account">
-          <span className="owner">{owner.username}</span>
-          <button type="button" className="icon-button" aria-label="Выйти" onClick={signOut} disabled={pending}><LogOut size={18} /></button>
+          <button type="button" className="profile-button" aria-label="Профиль" aria-pressed={view === "profile"}
+            onClick={() => switchView("profile")}><CircleUserRound size={20} /><span className="owner">{owner.username}</span></button>
         </div>
       </header>
 
-      <div className={view === "trips" ? "workspace show-trips" : assistantVisible ? "workspace has-assistant" : "workspace"}>
-        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : "Места и визиты"}>
-          {view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
+      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantVisible ? " has-assistant" : ""}`}>
+        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Профиль" : "Места и визиты"}>
+          {view === "profile" ? <ProfilePanel username={owner.username} signingOut={pending} notice={notice}
+            onSignOut={signOut} showError={showError} />
+          : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
             onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}

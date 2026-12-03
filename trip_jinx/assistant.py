@@ -44,6 +44,7 @@ from .models import (
     Place,
 )
 from .place_photos import PlacePhoto, find_photo
+from .profile import TravelProfile
 
 router = APIRouter(prefix="/api/assistant")
 router.include_router(assistant_conversations.router)
@@ -57,6 +58,9 @@ INSTRUCTIONS = """
 Отвечай на языке пользователя. Пользователь пишет свободным текстом.
 Выбранное место с карты — подсказка для текущего сообщения. Явное пожелание
 пользователя важнее. Если запрос неоднозначный, уточни, какую поездку обсуждаете.
+Профиль путешественника задаёт предпочтения по умолчанию. Если в сообщении нет
+города вылета, используй город из профиля. Явно названный город и пожелания в
+текущем диалоге важнее профиля. Не упоминай данные профиля без необходимости.
 Учитывай уже названные интересы, темп, бюджет, состав поездки и даты.
 Задавай один или два нужных вопроса за раз. Можно предложить черновик маршрута
 без точных дат, если пользователь пока только прикидывает поездку.
@@ -229,18 +233,27 @@ def save_turn(
     return turn
 
 
-def chat_input(message: str, place: PlaceInfo | None) -> dict:
+def chat_input(
+    message: str, place: PlaceInfo | None, profile: TravelProfile | None = None
+) -> dict:
+    context = {}
     if place:
-        context = place.model_dump(
+        context["выбрано_на_карте"] = place.model_dump(
             include={"id", "kind", "name", "name_local", "country_id", "code"}
         )
-        message = json.dumps(
-            {"выбрано_на_карте": context, "сообщение": message}, ensure_ascii=False
-        )
+    if profile:
+        defaults = profile.model_dump(exclude_none=True)
+        if defaults:
+            context["профиль_путешественника"] = defaults
+    if context:
+        context["сообщение"] = message
+        message = json.dumps(context, ensure_ascii=False)
     return {"role": "user", "content": message}
 
 
-def model_input(history: list[Turn], message: str, place: PlaceInfo | None) -> list:
+def model_input(
+    history: list[Turn], message: str, place: PlaceInfo | None, profile: TravelProfile
+) -> list:
     messages = []
     for turn in history:
         messages.append(chat_input(turn.message, turn.place))
@@ -253,7 +266,7 @@ def model_input(history: list[Turn], message: str, place: PlaceInfo | None) -> l
                 ensure_ascii=False,
             )
         messages.append({"role": "assistant", "content": reply})
-    messages.append(chat_input(message, place))
+    messages.append(chat_input(message, place, profile))
     return messages
 
 
@@ -612,6 +625,7 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
     )
     recent = db.scalars(conversation_turns(account_id, chat_id).limit(MODEL_HISTORY))
     history = [turn_view(turn) for turn in reversed(list(recent))]
+    travel_profile = TravelProfile.model_validate(account)
     db.close()
 
     async def finish(reply: Reply) -> Turn:
@@ -637,7 +651,10 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
                 yield event("status", text="Готовлю ответ…")
                 tools = AssistantTools(state.engine, state.settings, place)
                 async for update in generate(
-                    tools, model_input(history, message, place), finish, metrics
+                    tools,
+                    model_input(history, message, place, travel_profile),
+                    finish,
+                    metrics,
                 ):
                     yield update
         except ChatChanged:
