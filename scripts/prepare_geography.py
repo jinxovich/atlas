@@ -21,6 +21,7 @@ SOURCES = {
     "countries.zip": "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_0_countries.zip",
     "regions.zip": "https://naturalearth.s3.amazonaws.com/10m_cultural/ne_10m_admin_1_states_provinces.zip",
     "cities500.zip": "https://download.geonames.org/export/dump/cities500.zip",
+    "alternateNamesV2.zip": "https://download.geonames.org/export/dump/alternateNamesV2.zip",
     "airports.csv": "https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv",
 }
 AIRPORT_TYPES = {
@@ -145,7 +146,43 @@ def feature(item: dict, geometry, continent=""):
     }
 
 
-def city_rows(path, countries, regions, region_tree, admin_codes):
+def russian_names(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    names: dict[str, tuple[bool, bool, str]] = {}
+    airport_ids: dict[str, str | None] = {}
+    with ZipFile(path) as archive, archive.open("alternateNamesV2.txt") as source:
+        for line in source:
+            record = line.split(b"\t", 3)
+            if len(record) != 4 or record[2] not in (b"ru", b"icao"):
+                continue
+            _, raw_id, language, details = record
+            fields = details.decode("utf-8").rstrip("\r\n").split("\t")
+            if len(fields) != 7:
+                continue
+            name, preferred, short, colloquial, historic, _, end = fields
+            if not name or colloquial == "1" or historic == "1" or end:
+                continue
+            identifier = raw_id.decode("ascii")
+            if language == b"ru":
+                candidate = (preferred == "1", short == "1", name)
+                current = names.get(identifier)
+                if current is None or candidate[:2] > current[:2]:
+                    names[identifier] = candidate
+            else:
+                code = name.upper()
+                # Ambiguous ICAO codes cannot reliably identify an airport.
+                if airport_ids.setdefault(code, identifier) != identifier:
+                    airport_ids[code] = None
+
+    by_id = {identifier: name for identifier, (_, _, name) in names.items()}
+    by_icao = {
+        code: by_id[identifier]
+        for code, identifier in airport_ids.items()
+        if identifier is not None and identifier in by_id
+    }
+    return by_id, by_icao
+
+
+def city_rows(path, countries, regions, region_tree, admin_codes, local_names):
     with ZipFile(path) as archive, archive.open("cities500.txt") as source:
         for line in io.TextIOWrapper(source, encoding="utf-8"):
             row = line.rstrip("\r\n").split("\t")
@@ -169,6 +206,7 @@ def city_rows(path, countries, regions, region_tree, admin_codes):
                 name,
                 row[4],
                 row[5],
+                local=local_names.get(identifier, ""),
                 country=country,
                 region=region,
                 aliases=(ascii_name, *aliases),
@@ -176,7 +214,7 @@ def city_rows(path, countries, regions, region_tree, admin_codes):
             )
 
 
-def airport_rows(path, countries, airport_regions):
+def airport_rows(path, countries, airport_regions, local_names):
     rankings = {"large_airport": 250000, "medium_airport": 12000, "small_airport": 600}
     with path.open(encoding="utf-8-sig", newline="") as source:
         for row in csv.DictReader(source):
@@ -192,6 +230,9 @@ def airport_rows(path, countries, airport_regions):
                 row["name"],
                 row["latitude_deg"],
                 row["longitude_deg"],
+                local=local_names.get(
+                    row.get("icao_code", row["gps_code"]).upper(), ""
+                ),
                 code=row["iata_code"] or row["ident"],
                 country=countries.get(row["iso_country"]),
                 region=airport_regions.get(row["iso_region"]),
@@ -217,6 +258,7 @@ def airport_rows(path, countries, airport_regions):
 
 def build(directory: Path, output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
+    local_names, airport_names = russian_names(directory / "alternateNamesV2.zip")
     countries: dict[str, str] = {}
     by_iso: dict[str, str] = {}
     by_airport_region: dict[str, str] = {}
@@ -279,7 +321,8 @@ def build(directory: Path, output: Path) -> None:
                 name,
                 center.y,
                 center.x,
-                local=first_value(row, "name_ru"),
+                local=first_value(row, "name_ru")
+                or local_names.get(first_value(row, "gn_id"), ""),
                 country=country,
                 code=iso_code or code,
                 aliases=(
@@ -301,10 +344,17 @@ def build(directory: Path, output: Path) -> None:
 
         tree = STRtree(region_geometries)
         for item in city_rows(
-            directory / "cities500.zip", by_iso, regions, tree, by_geonames_region
+            directory / "cities500.zip",
+            by_iso,
+            regions,
+            tree,
+            by_geonames_region,
+            local_names,
         ):
             save(item)
-        for item in airport_rows(directory / "airports.csv", by_iso, by_airport_region):
+        for item in airport_rows(
+            directory / "airports.csv", by_iso, by_airport_region, airport_names
+        ):
             save(item)
 
     for name, features in (
