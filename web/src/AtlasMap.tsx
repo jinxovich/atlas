@@ -22,6 +22,7 @@ const HOME_ZOOM = 1.52;
 const POINT_LAYERS = ["places-points", "catalog-city-labels", "catalog-city-dots"];
 const DETAIL_LAYERS = ["regions-fill", "region-lines"];
 const CITY_ZOOM = 2.7;
+const GLOBE_BLEND = "globe-blend";
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
 const visitedLand = "#ad91dc";
 const selectedStroke = "#ae5222";
@@ -33,6 +34,12 @@ const journalLand: ExpressionSpecification = ["case",
 
 function homeZoom(width: number) {
   return Math.min(HOME_ZOOM, Math.max(0.65, Math.log2(width / 185)));
+}
+
+function updateProjection(map: MapLibre, blend: number) {
+  // Keep the globe's gradual switch to Mercator at high zoom.
+  const zoomBlend = Math.min(1, Math.max(0, 12 - map.getZoom()));
+  map.setGlobalStateProperty(GLOBE_BLEND, blend * zoomBlend);
 }
 
 function placePoints(places: Place[], selectedId?: string): FeatureCollection<Point> {
@@ -84,7 +91,11 @@ function grid(): FeatureCollection {
 
 const style: StyleSpecification = {
   version: 8,
-  projection: { type: "globe" },
+  state: { [GLOBE_BLEND]: { default: 1 } },
+  projection: { type: [
+    "interpolate", ["linear"], ["number", ["global-state", GLOBE_BLEND], 1],
+    0, "mercator", 1, "vertical-perspective",
+  ] },
   sky: {
     "sky-color": "#f0ebf9",
     "horizon-color": "#e5dcf4",
@@ -185,6 +196,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   const countrySelection = useRef(entryMode || flightSelection);
   const painted = useRef<string[]>([]);
   const previous = useRef<Place | null>(null);
+  const globeBlend = useRef(1);
   const [ready, setReady] = useState(false);
   const [projection, setProjection] = useState<"globe" | "mercator">("globe");
   const [mapError, setMapError] = useState("");
@@ -206,7 +218,10 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       return;
     }
     map.current = current;
-    current.on("load", () => setReady(true));
+    current.on("load", () => {
+      current.on("zoom", () => updateProjection(current, globeBlend.current));
+      setReady(true);
+    });
     current.on("error", () => setMapError("Не удалось загрузить слой карты."));
     const tooltip = new Popup({
       closeOnClick: false, closeButton: false, offset: 12, className: "atlas-tooltip", focusAfterOpen: false,
@@ -248,12 +263,9 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       map.current = null;
       painted.current = [];
       previous.current = null;
+      globeBlend.current = 1;
     };
   }, []);
-
-  useEffect(() => {
-    if (ready) map.current?.setProjection({ type: projection });
-  }, [projection, ready]);
 
   useEffect(() => {
     const current = map.current;
@@ -282,8 +294,30 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       }
     };
     current.on("moveend", loadCities);
-    void loadCities();
+    const from = globeBlend.current;
+    const target = projection === "globe" ? 1 : 0;
+    let frame = 0;
+    if (from === target) {
+      void loadCities();
+    } else if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      globeBlend.current = target;
+      updateProjection(current, target);
+      current.once("render", loadCities);
+    } else {
+      const start = performance.now();
+      const animate = (now: number) => {
+        const progress = Math.min(1, (now - start) / 300);
+        const eased = progress * progress * (3 - 2 * progress);
+        globeBlend.current = from + (target - from) * eased;
+        updateProjection(current, globeBlend.current);
+        if (progress < 1) frame = requestAnimationFrame(animate);
+        else current.once("render", loadCities);
+      };
+      frame = requestAnimationFrame(animate);
+    }
     return () => {
+      cancelAnimationFrame(frame);
+      current.off("render", loadCities);
       current.off("moveend", loadCities);
       pending?.abort();
     };
@@ -303,7 +337,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
     }
     current.setPaintProperty("countries-fill", "fill-color", land);
     for (const layer of DETAIL_LAYERS) current.setLayoutProperty(layer, "visibility", entryMode ? "none" : "visible");
-  }, [entryMode, entryRules, projection, ready]);
+  }, [entryMode, entryRules, ready]);
 
   useEffect(() => {
     if (ready && entryMode && container.current && map.current) {
@@ -330,7 +364,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
     if (selected && !places.some((place) => place.id === selected.id)) places.push(selected);
     const points = places.filter(({ kind }) => kind === "city" || (!entryMode && kind === "airport"));
     current.getSource<GeoJSONSource>("points")?.setData(placePoints(points, selected?.id));
-  }, [journal, selected, entryMode, projection, ready]);
+  }, [journal, selected, entryMode, ready]);
 
   useEffect(() => {
     if (!selected || !ready) return;
