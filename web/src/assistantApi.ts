@@ -20,7 +20,7 @@ export interface Itinerary {
   title: string;
   days: {
     title: string;
-    stops: { name: string; detail: string; place_id: string | null }[];
+    stops: { name: string; detail: string; place_id: string | null; photo_title: string | null }[];
   }[];
 }
 
