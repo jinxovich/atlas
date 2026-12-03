@@ -49,12 +49,26 @@ export interface Turn {
 export interface ChatHistory {
   enabled: boolean;
   turns: Turn[];
+  has_older: boolean;
+}
+
+export interface Conversation {
+  id: string | null;
+  title: string;
 }
 
 export interface OutgoingMessage {
   id: string;
   message: string;
   place_id: string | null;
+  conversation_id: string | null;
+}
+
+export function chatHistoryPath(conversationId: string | null, before?: string) {
+  const query = new URLSearchParams();
+  if (conversationId) query.set("conversation_id", conversationId);
+  if (before) query.set("before", before);
+  return query.size ? `/assistant?${query}` : "/assistant";
 }
 
 type Progress = { type: "status" | "delta"; text: string } | { type: "metrics"; metrics: ReplyMetrics };

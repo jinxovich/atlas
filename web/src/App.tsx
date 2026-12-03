@@ -448,7 +448,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
           flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
       </div>
-      <AssistantPanel visible={assistantVisible} open={assistantOpen} onOpenChange={setAssistantOpen}
+      <AssistantPanel visible={assistantVisible} open={assistantOpen} onOpenChange={setAssistantOpen} username={owner.username}
         selected={selected} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />
     </main>
   );
