@@ -1023,6 +1023,52 @@ def test_conversations_keep_context_and_history_separate(app, monkeypatch):
     assert guest.post(chat_path, json=first).status_code == 404
 
 
+def test_travel_profile_is_private_and_passed_to_the_assistant(app, monkeypatch):
+    app.state.settings = replace(app.state.settings, selectel_api_key="fake")
+    requests = []
+
+    async def answer(_tools, messages, finish, _metrics):
+        requests.append(messages[-1]["content"])
+        turn = await finish(assistant.Reply(text="Хорошо."))
+        yield assistant.event("done", turn=turn.model_dump(mode="json"))
+
+    monkeypatch.setattr(assistant, "generate", answer)
+    owner = TestClient(app)
+    profile_path = "/api/profile"
+    assert owner.get(profile_path).status_code == 401
+    assert log_in(owner).status_code == 200
+    saved = owner.put(
+        profile_path,
+        json={
+            "display_name": "  Алекс ",
+            "home_city": "Казань",
+            "travel_preferences": "Пешие маршруты",
+        },
+    )
+    profile = {
+        "display_name": "Алекс",
+        "home_city": "Казань",
+        "travel_preferences": "Пешие маршруты",
+    }
+    assert saved.status_code == 200 and saved.json() == profile
+    assert owner.get(profile_path).json() == profile
+    assert owner.put(profile_path, json={"home_city": "x" * 121}).status_code == 422
+
+    visitor = TestClient(app)
+    assert log_in(visitor, "traveler", GUEST_PASSWORD).status_code == 200
+    assert visitor.get(profile_path).json() == dict.fromkeys(profile)
+    for client in (owner, visitor):
+        response = client.post(
+            "/api/assistant", json={"id": str(uuid4()), "message": "Спланируй поездку"}
+        )
+        assert assistant_events(response)[-1]["type"] == "done"
+    assert json.loads(requests[0])["профиль_путешественника"] == profile
+    assert requests[1] == "Спланируй поездку"
+    assert owner.put(profile_path, json={"home_city": " "}).json() == dict.fromkeys(
+        profile
+    )
+
+
 def test_itinerary_photos_use_raster_credits_and_are_private(app, monkeypatch):
     def public_data(host, action="query", **parameters):
         if host == "en.wikipedia.org":
