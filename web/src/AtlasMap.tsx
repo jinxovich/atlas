@@ -84,7 +84,12 @@ function grid(): FeatureCollection {
 const style: StyleSpecification = {
   version: 8,
   projection: { type: "globe" },
-  sky: { "sky-color": "#dce7e3", "horizon-color": "#cedfda", "fog-color": "#e3ece8" },
+  sky: {
+    "sky-color": "#dce7e3",
+    "horizon-color": "#cedfda",
+    "fog-color": "#e3ece8",
+    "atmosphere-blend": 0.1,
+  },
   sources: {
     grid: { type: "geojson", data: grid() },
     countries: { type: "geojson", data: "/geo/countries.geojson", promoteId: "place_id" },
