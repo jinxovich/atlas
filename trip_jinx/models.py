@@ -91,6 +91,34 @@ class AssistantTurn(Base):
     reply: Mapped[dict] = mapped_column(JSON)
 
 
+class AssistantConversation(Base):
+    __tablename__ = "assistant_conversations"
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    title: Mapped[str | None] = mapped_column(String(80))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AssistantConversationTurn(Base):
+    __tablename__ = "assistant_conversation_turns"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["account_id", "turn_id"],
+            ["assistant_turns.account_id", "assistant_turns.id"],
+        ),
+        ForeignKeyConstraint(
+            ["account_id", "conversation_id"],
+            ["assistant_conversations.account_id", "assistant_conversations.id"],
+        ),
+        Index("ix_conversation_turns_account_chat", "account_id", "conversation_id"),
+    )
+
+    account_id: Mapped[int] = mapped_column(primary_key=True)
+    turn_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(36))
+
+
 class Trip(Base):
     __tablename__ = "trips"
     __table_args__ = (

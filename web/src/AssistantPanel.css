@@ -23,7 +23,7 @@
 
 .assistant-panel {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   bottom: 15px;
   width: min(480px, calc(100vw - 30px));
   height: min(640px, calc(100dvh - var(--header-height) - 30px));
@@ -53,6 +53,20 @@
 
 .assistant-header h2 { font: 400 1.31rem/1.2 var(--serif); }
 .assistant-header button { border-radius: 4px; }
+
+.assistant-conversations { display: flex; gap: 7px; padding: 8px 12px; background: var(--paper); border-bottom: 1px solid var(--rule); }
+.assistant-conversations select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--plain);
+  font-size: .83rem;
+}
+.assistant-conversations button { flex: none; white-space: nowrap; }
+.assistant-older { margin-bottom: 12px; }
 
 .assistant-log {
   overflow: auto;

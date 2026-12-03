@@ -565,7 +565,11 @@ def test_assistant_requires_account_and_configured_provider(app):
     assert client.get("/api/assistant").status_code == 401
     assert client.post("/api/assistant", json=message).status_code == 401
     assert log_in(client).status_code == 200
-    assert client.get("/api/assistant").json() == {"enabled": False, "turns": []}
+    assert client.get("/api/assistant").json() == {
+        "enabled": False,
+        "turns": [],
+        "has_older": False,
+    }
     assert client.post("/api/assistant", json=message).status_code == 503
 
 
@@ -729,11 +733,19 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
         == "error"
     )
     assert len(requests) == 3
-    assert owner.get("/api/assistant").json() == {"enabled": True, "turns": [turn]}
+    assert owner.get("/api/assistant").json() == {
+        "enabled": True,
+        "turns": [turn],
+        "has_older": False,
+    }
 
     guest = TestClient(app)
     assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
-    assert guest.get("/api/assistant").json() == {"enabled": True, "turns": []}
+    assert guest.get("/api/assistant").json() == {
+        "enabled": True,
+        "turns": [],
+        "has_older": False,
+    }
 
 
 def test_selectel_streams_tools_and_searches_only_on_demand(
@@ -933,6 +945,82 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
         {"title": "Visit Istanbul", "url": "https://visit.istanbul/", "end": None},
         {"title": "Museums", "url": "https://visit.istanbul/museums", "end": None},
     ]
+
+
+def test_conversations_keep_context_and_history_separate(app, monkeypatch):
+    app.state.settings = replace(app.state.settings, selectel_api_key="fake")
+    monkeypatch.setattr(assistant, "HISTORY_LIMIT", 1)
+    requests = []
+
+    async def answer(_tools, messages, finish, _metrics):
+        requests.append(messages)
+        turn = await finish(assistant.Reply(text="План готов."))
+        yield assistant.event("done", turn=turn.model_dump(mode="json"))
+
+    monkeypatch.setattr(assistant, "generate", answer)
+    owner = TestClient(app)
+    assert owner.get("/api/assistant/conversations").status_code == 401
+    assert log_in(owner).status_code == 200
+    chat_path = "/api/assistant"
+    sessions = chat_path + "/conversations"
+    created = owner.post(sessions)
+    assert created.status_code == 201
+    chat = created.json()["id"]
+    legacy = {"id": str(uuid4()), "message": "Острова в основном чате"}
+    first = {
+        "id": str(uuid4()),
+        "message": "Выходные в Стамбуле",
+        "conversation_id": chat,
+    }
+    second = {"id": str(uuid4()), "message": "Добавь паром", "conversation_id": chat}
+
+    for submission in (legacy, first, second):
+        assert (
+            assistant_events(owner.post(chat_path, json=submission))[-1]["type"]
+            == "done"
+        )
+    assert [message["content"] for message in requests[1]] == [first["message"]]
+    assert [message["content"] for message in requests[2]] == [
+        first["message"],
+        "План готов.",
+        second["message"],
+    ]
+    assert owner.get(sessions).json() == [
+        {"id": chat, "title": first["message"]},
+        {"id": None, "title": "Основной чат"},
+    ]
+    history = owner.get(chat_path, params={"conversation_id": chat}).json()
+    assert history["has_older"] and [turn["id"] for turn in history["turns"]] == [
+        second["id"]
+    ]
+    older = owner.get(
+        chat_path, params={"conversation_id": chat, "before": second["id"]}
+    ).json()
+    assert not older["has_older"] and [turn["id"] for turn in older["turns"]] == [
+        first["id"]
+    ]
+    assert owner.get(chat_path).json()["turns"][0]["id"] == legacy["id"]
+    assert (
+        owner.get(
+            chat_path, params={"conversation_id": chat, "before": legacy["id"]}
+        ).status_code
+        == 404
+    )
+    assert (
+        owner.post(chat_path, json={**legacy, "conversation_id": chat}).status_code
+        == 409
+    )
+    assert (
+        assistant_events(owner.post(chat_path, json=first))[-1]["turn"]["id"]
+        == first["id"]
+    )
+    assert len(requests) == 3
+
+    guest = TestClient(app)
+    assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+    assert guest.get(sessions).json() == [{"id": None, "title": "Основной чат"}]
+    assert guest.get(chat_path, params={"conversation_id": chat}).status_code == 404
+    assert guest.post(chat_path, json=first).status_code == 404
 
 
 def test_itinerary_photos_use_raster_credits_and_are_private(app, monkeypatch):

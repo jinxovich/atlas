@@ -1,7 +1,7 @@
-import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, Plus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, placeName, type Place } from "./api";
-import { sendMessage, type ChatHistory, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
+import { chatHistoryPath, sendMessage, type ChatHistory, type Conversation, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
 import { AssistantMarkdown, externalUrl } from "./AssistantMarkdown";
@@ -13,6 +13,7 @@ interface Props {
   visible: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  username: string;
   selected: Place | null;
   showError: (error: unknown, display: (message: string) => void) => void;
   onPlace: (id: string) => void;
@@ -24,6 +25,11 @@ const russianDate = new Intl.DateTimeFormat("ru", {
   day: "numeric", month: "short", timeZone: "UTC",
 });
 const dateLabel = (value: string) => russianDate.format(new Date(value + "T00:00:00Z"));
+
+function storedChat(key: string) {
+  try { return window.localStorage.getItem(key) || null; }
+  catch { return null; }
+}
 
 function ReplyText({ text, citations }: Pick<Reply, "text" | "citations">) {
   const links = new Map<string, string>();
@@ -104,9 +110,17 @@ function UserMessage({ text, place }: { text: string; place: Place | null }) {
   </div>;
 }
 
-export function AssistantPanel({ visible, open, onOpenChange, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
+export function AssistantPanel({ visible, open, onOpenChange, username, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
+  const storageKey = `trip-jinx:chat:${username}`;
+  const [chats, setChats] = useState<Conversation[] | null>(null);
+  const [chatId, setChatId] = useState<string | null>(() => storedChat(storageKey));
+  const [chatError, setChatError] = useState("");
+  const [chatRefresh, setChatRefresh] = useState(0);
+  const [creating, setCreating] = useState(false);
   const [history, setHistory] = useState<ChatHistory | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [olderError, setOlderError] = useState("");
+  const [olderLoading, setOlderLoading] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [message, setMessage] = useState("");
@@ -121,27 +135,64 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
   const active = useRef<AbortController | null>(null);
   const attempt = useRef<OutgoingMessage | null>(null);
   const loadVersion = useRef(0);
+  const chatVersion = useRef(0);
+  const pagination = useRef<AbortController | null>(null);
+  const anchor = useRef<{ top: number; height: number } | null>(null);
+  const drafts = useRef(new Map<string | null, string>());
   const follow = useRef(true);
   const place = selected === ignored ? null : selected;
+  const knownChat = chats?.some(({ id }) => id === chatId) ?? false;
 
   useEffect(() => {
-    if (!open || !visible || active.current) return;
+    if (!open || !visible) return;
+    const controller = new AbortController();
+    const version = ++chatVersion.current;
+    const current = () => !controller.signal.aborted && chatVersion.current === version;
+    setChatError("");
+    api<Conversation[]>("/assistant/conversations", { signal: controller.signal }).then((result) => {
+      if (!current()) return;
+      setChats(result);
+      setChatId((id) => result.some((chat) => chat.id === id) ? id : null);
+    }).catch((failure) => {
+      if (current()) showError(failure, setChatError);
+    });
+    return () => controller.abort();
+  }, [open, visible, chatRefresh, showError]);
+
+  useEffect(() => {
+    if (!open || !visible || !knownChat || active.current) return;
     const controller = new AbortController();
     const version = ++loadVersion.current;
     setLoadError("");
-    api<ChatHistory>("/assistant", { signal: controller.signal }).then((result) => {
+    api<ChatHistory>(chatHistoryPath(chatId), { signal: controller.signal }).then((result) => {
       if (!controller.signal.aborted && loadVersion.current === version) setHistory(result);
     }).catch((failure) => {
       if (!controller.signal.aborted && loadVersion.current === version) showError(failure, setLoadError);
     });
     return () => controller.abort();
-  }, [open, visible, refresh, showError]);
+  }, [open, visible, knownChat, chatId, refresh, showError]);
 
-  useEffect(() => () => active.current?.abort(), []);
+  useEffect(() => () => {
+    active.current?.abort();
+    pagination.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!knownChat) return;
+    try { window.localStorage.setItem(storageKey, chatId ?? ""); }
+    catch { /* The active chat is still available in this tab. */ }
+  }, [knownChat, chatId, storageKey]);
 
   useEffect(() => {
     if (open && log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [open, visible, history, pending, status, draftReply]);
+  }, [open, visible, history, pending, status, draftReply, metrics]);
+
+  useLayoutEffect(() => {
+    if (anchor.current && log.current) {
+      log.current.scrollTop = anchor.current.top + log.current.scrollHeight - anchor.current.height;
+    }
+    anchor.current = null;
+  }, [history]);
 
   useLayoutEffect(() => {
     const textarea = input.current;
@@ -160,6 +211,9 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
   }, [message, open, visible]);
 
   function close() {
+    pagination.current?.abort();
+    pagination.current = null;
+    setOlderLoading(false);
     onOpenChange(false);
     requestAnimationFrame(() => launcher.current?.focus());
   }
@@ -169,14 +223,71 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
     onPlace(id);
   }
 
+  function chooseChat(id: string | null) {
+    if (id === chatId || active.current) return;
+    ++loadVersion.current;
+    pagination.current?.abort();
+    pagination.current = null;
+    setOlderLoading(false);
+    setOlderError("");
+    drafts.current.set(chatId, message);
+    setMessage(drafts.current.get(id) ?? "");
+    setHistory(null);
+    setLoadError("");
+    setError("");
+    setChatId(id);
+    follow.current = true;
+  }
+
+  async function createChat() {
+    if (!chats || creating || active.current) return;
+    ++chatVersion.current;
+    setChatError("");
+    setCreating(true);
+    try {
+      const chat = await api<Conversation>("/assistant/conversations", { method: "POST" });
+      setChats((current) => [chat, ...(current ?? [])]);
+      chooseChat(chat.id);
+    } catch (failure) {
+      showError(failure, setChatError);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function loadOlder() {
+    const before = history?.turns[0]?.id;
+    if (!before || pagination.current) return;
+    const controller = new AbortController();
+    pagination.current = controller;
+    setOlderError("");
+    setOlderLoading(true);
+    try {
+      const next = await api<ChatHistory>(chatHistoryPath(chatId, before), { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (log.current) anchor.current = { top: log.current.scrollTop, height: log.current.scrollHeight };
+      follow.current = false;
+      setHistory((current) => current?.turns[0]?.id === before
+        ? { ...current, has_older: next.has_older, turns: [...next.turns, ...current.turns] }
+        : current);
+    } catch (failure) {
+      if (!controller.signal.aborted) showError(failure, setOlderError);
+    } finally {
+      if (pagination.current === controller) {
+        pagination.current = null;
+        setOlderLoading(false);
+      }
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = message.trim();
-    if (!text || active.current || !history?.enabled) return;
+    if (!text || active.current || creating || !history?.enabled) return;
     const placeId = place?.id ?? null;
-    const outgoing = attempt.current?.message === text && attempt.current.place_id === placeId
+    const outgoing = attempt.current?.message === text && attempt.current.place_id === placeId && attempt.current.conversation_id === chatId
       ? attempt.current
-      : { id: crypto.randomUUID(), message: text, place_id: placeId };
+      : { id: crypto.randomUUID(), message: text, place_id: placeId, conversation_id: chatId };
     attempt.current = outgoing;
     const controller = new AbortController();
     active.current = controller;
@@ -204,8 +315,9 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
       if (controller.signal.aborted) return;
       setHistory((current) => {
         const turns = current?.turns ?? [];
-        return { enabled: true, turns: turns.some(({ id }) => id === turn.id) ? turns : [...turns, turn] };
+        return { enabled: true, has_older: current?.has_older ?? false, turns: turns.some(({ id }) => id === turn.id) ? turns : [...turns, turn] };
       });
+      if (chatId) setChatRefresh((value) => value + 1);
       attempt.current = null;
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -242,11 +354,25 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
         <ArrowDown size={18} />
       </button>
     </header>
+    <div className="assistant-conversations">
+      <select aria-label="Сохранённые чаты" value={chatId ?? ""} disabled={!chats || Boolean(pending) || creating}
+        onChange={(event) => chooseChat(event.target.value || null)}>
+        {!chats && <option value={chatId ?? ""}>Сохранённые чаты</option>}
+        {chats?.map(({ id, title }) => <option key={id ?? "main"} value={id ?? ""}>{title}</option>)}
+      </select>
+      <button className="light-button" type="button" onClick={createChat} disabled={!chats || Boolean(pending) || creating}>
+        <Plus size={16} /> Новый чат
+      </button>
+    </div>
     <div className="assistant-log" role="log" aria-label="Сообщения" ref={log} onScroll={(event) => {
       const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
       follow.current = scrollHeight - scrollTop - clientHeight < 72;
     }}>
-      {!history && !loadError && <p className="assistant-meta" role="status">Открываю чат…</p>}
+      {!history && !loadError && !chatError && <p className="assistant-meta" role="status">Открываю чат…</p>}
+      {chatError && <div>
+        <p className="assistant-error" role="alert">{chatError}</p>
+        {!chats && <button type="button" className="light-button" onClick={() => setChatRefresh((value) => value + 1)}>Повторить</button>}
+      </div>}
       {loadError && <div>
         <p className="assistant-error" role="alert">{loadError}</p>
         <button type="button" className="light-button" onClick={() => setRefresh((current) => current + 1)}>Повторить</button>
@@ -257,6 +383,12 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
       {history?.enabled && !history.turns.length && !pending && <p className="assistant-info">
         Расскажи, куда хочешь поехать и что тебе интересно. Можно начать с места на карте.
       </p>}
+      {history?.has_older && <div className="assistant-older">
+        <button type="button" className="light-button" onClick={loadOlder} disabled={olderLoading || Boolean(pending)}>
+          {olderLoading ? "Загружаю…" : "Загрузить предыдущие сообщения"}
+        </button>
+        {olderError && <p className="assistant-error" role="alert">{olderError}</p>}
+      </div>}
       {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
         <UserMessage text={turn.message} place={turn.place} />
         <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} saved={savedTurns.has(turn.id)}
@@ -276,7 +408,7 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
       {error && <p role="alert" className="assistant-error">{error}</p>}
       <div className="assistant-input-row">
         <textarea rows={1} ref={input} value={message} maxLength={3000} placeholder="Спланируй поездку…"
-          aria-label="Сообщение для Trip Supporter" disabled={!history?.enabled || Boolean(pending)}
+          aria-label="Сообщение для Trip Supporter" disabled={!history?.enabled || Boolean(pending) || creating}
           onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -284,7 +416,7 @@ export function AssistantPanel({ visible, open, onOpenChange, selected, showErro
             }
           }} />
         <button className="assistant-send" aria-label="Отправить" type="submit"
-          disabled={!history?.enabled || !message.trim() || Boolean(pending)}>
+          disabled={!history?.enabled || !message.trim() || Boolean(pending) || creating}>
           <ArrowUp size={21} />
         </button>
       </div>

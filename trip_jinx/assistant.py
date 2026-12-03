@@ -12,10 +12,17 @@ from fastapi.responses import StreamingResponse
 from openai import APIError, AsyncOpenAI
 from openai.types.responses import Response
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, tuple_
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from . import assistant_conversations
+from .assistant_conversations import (
+    check_conversation,
+    conversation_turns,
+    first_message_title,
+    turn_conversation,
+)
 from .assistant_metrics import AnswerMetrics, ReplyMetrics, TokenUsage
 from .assistant_selectel import SELECTEL_BASE_URL, ChatRound, chat_tokens, web_search
 from .assistant_tools import (
@@ -29,10 +36,17 @@ from .assistant_tools import (
 from .auth import CurrentAccount
 from .db import Db
 from .journal import PlaceInfo, known_place, normalize
-from .models import Account, AssistantTurn, Place
+from .models import (
+    Account,
+    AssistantConversation,
+    AssistantConversationTurn,
+    AssistantTurn,
+    Place,
+)
 from .place_photos import PlacePhoto, find_photo
 
 router = APIRouter(prefix="/api/assistant")
+router.include_router(assistant_conversations.router)
 logger = logging.getLogger(__name__)
 HISTORY_LIMIT = 40
 MODEL_HISTORY = 8
@@ -66,6 +80,7 @@ class ChatMessage(BaseModel):
     id: UUID
     message: Annotated[str, Field(min_length=1, max_length=3000)]
     place_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    conversation_id: UUID | None = None
 
 
 class Citation(BaseModel):
@@ -92,6 +107,7 @@ class Turn(BaseModel):
 class ChatHistory(BaseModel):
     enabled: bool
     turns: list[Turn]
+    has_older: bool = False
 
 
 class ChatChanged(Exception):
@@ -111,23 +127,29 @@ def turn_view(turn: AssistantTurn) -> Turn:
     )
 
 
-def recent_turns(db: Session, account_id: int, limit: int) -> list[Turn]:
-    turns = list(
-        db.scalars(
-            select(AssistantTurn)
-            .where(AssistantTurn.account_id == account_id)
-            .order_by(AssistantTurn.created_at.desc(), AssistantTurn.id.desc())
-            .limit(limit)
-        )
-    )
-    return [turn_view(turn) for turn in reversed(turns)]
-
-
 @router.get("", response_model=ChatHistory)
-def history(request: Request, db: Db, account: CurrentAccount):
+def history(
+    request: Request,
+    db: Db,
+    account: CurrentAccount,
+    conversation_id: UUID | None = None,
+    before: UUID | None = None,
+):
+    chat_id = check_conversation(db, account.id, conversation_id)
+    scope = conversation_turns(account.id, chat_id)
+    if before is not None:
+        cursor = db.scalar(scope.where(AssistantTurn.id == str(before)))
+        if cursor is None:
+            raise HTTPException(404, "Сообщение не найдено.")
+        scope = scope.where(
+            tuple_(AssistantTurn.created_at, AssistantTurn.id)
+            < (cursor.created_at, cursor.id)
+        )
+    turns = list(db.scalars(scope.limit(HISTORY_LIMIT + 1)))
     return ChatHistory(
         enabled=request.app.state.settings.assistant_enabled,
-        turns=recent_turns(db, account.id, HISTORY_LIMIT),
+        turns=[turn_view(turn) for turn in reversed(turns[:HISTORY_LIMIT])],
+        has_older=len(turns) > HISTORY_LIMIT,
     )
 
 
@@ -156,7 +178,11 @@ def stop_photo(
 
 
 def save_turn(
-    engine: Engine, account_id: int, turn: Turn, previous_id: str | None
+    engine: Engine,
+    account_id: int,
+    chat_id: str | None,
+    turn: Turn,
+    previous_id: str | None,
 ) -> Turn:
     with Session(engine) as db:
         # Serialize writes to one conversation even when the app runs multiple workers.
@@ -169,25 +195,36 @@ def save_turn(
             raise ChatChanged
         existing = db.get(AssistantTurn, (account_id, turn.id))
         if existing is not None:
+            if turn_conversation(db, account_id, turn.id) != chat_id:
+                raise ChatChanged
             return turn_view(existing)
-        latest_id = db.scalar(
-            select(AssistantTurn.id)
-            .where(AssistantTurn.account_id == account_id)
-            .order_by(AssistantTurn.created_at.desc(), AssistantTurn.id.desc())
-            .limit(1)
-        )
+        scope = conversation_turns(account_id, chat_id)
+        latest_id = db.scalar(scope.with_only_columns(AssistantTurn.id).limit(1))
         if latest_id != previous_id:
             raise ChatChanged
+        created_at = datetime.now(UTC)
         db.add(
             AssistantTurn(
                 account_id=account_id,
                 id=turn.id,
-                created_at=datetime.now(UTC),
+                created_at=created_at,
                 message=turn.message,
                 place=turn.place.model_dump(mode="json") if turn.place else None,
                 reply=turn.reply.model_dump(mode="json"),
             )
         )
+        if chat_id is not None:
+            chat = db.get(AssistantConversation, (account_id, chat_id))
+            if chat is None:
+                raise ChatChanged
+            db.flush()
+            db.add(
+                AssistantConversationTurn(
+                    account_id=account_id, turn_id=turn.id, conversation_id=chat_id
+                )
+            )
+            chat.title = chat.title or first_message_title(turn.message)
+            chat.updated_at = created_at
         db.commit()
     return turn
 
@@ -553,8 +590,11 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
     state = request.app.state
     account_id = account.id
     turn_id = str(payload.id)
+    chat_id = check_conversation(db, account_id, payload.conversation_id)
     previous_turn = db.get(AssistantTurn, (account_id, turn_id))
     if previous_turn is not None:
+        if turn_conversation(db, account_id, turn_id) != chat_id:
+            raise HTTPException(409, "Сообщение принадлежит другому чату.")
         replay = event("done", turn=turn_view(previous_turn).model_dump(mode="json"))
         return StreamingResponse(
             iter([replay]), media_type="text/event-stream", headers=STREAM_HEADERS
@@ -570,7 +610,8 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
         if payload.place_id
         else None
     )
-    history = recent_turns(db, account_id, MODEL_HISTORY)
+    recent = db.scalars(conversation_turns(account_id, chat_id).limit(MODEL_HISTORY))
+    history = [turn_view(turn) for turn in reversed(list(recent))]
     db.close()
 
     async def finish(reply: Reply) -> Turn:
@@ -578,6 +619,7 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
             save_turn,
             state.engine,
             account_id,
+            chat_id,
             Turn(id=turn_id, message=message, place=place, reply=reply),
             history[-1].id if history else None,
         )
