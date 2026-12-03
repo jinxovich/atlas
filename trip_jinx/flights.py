@@ -1,0 +1,229 @@
+from datetime import date, timedelta
+from math import asin, cos, radians, sin, sqrt
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .auth import require_account
+from .db import Db
+from .flight_search import (
+    FLIGHT_CURRENCY,
+    FlightOffer,
+    FlightSearchUnavailable,
+    google_flights_search,
+)
+from .journal import known_place, match_places
+from .models import Place
+
+router = APIRouter(prefix="/api/flights", dependencies=[Depends(require_account)])
+AIRPORTS_PER_SEARCH = 5
+CITY_AIRPORT_DISTANCE_KM = 180
+PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
+
+
+class FlightAirport(BaseModel):
+    id: str
+    name: str
+    code: str
+    distance_km: int | None = None
+
+
+class FlightDestinations(BaseModel):
+    airports: list[FlightAirport]
+    search_airports: int
+    provider_enabled: bool
+
+
+class FlightQuery(BaseModel):
+    origin_id: PlaceId
+    destination_id: PlaceId
+    airport_id: PlaceId | None = None
+    departure: date
+    return_on: date | None = None
+    adults: int = Field(default=1, ge=1, le=9)
+    departure_token: str | None = Field(default=None, max_length=4096)
+
+
+class FlightLink(BaseModel):
+    airport: str
+    url: str
+
+
+class FlightResults(BaseModel):
+    status: Literal["offers", "empty", "unconfigured", "unavailable"]
+    offers: list[FlightOffer] = Field(default_factory=list)
+    currency: str = FLIGHT_CURRENCY
+    google_flights: str | None = None
+    alternatives: list[FlightLink]
+
+
+def scheduled_airports():
+    return select(Place).where(Place.scheduled_iata.is_not(None))
+
+
+def airport_info(place: Place, distance_km: float | None = None) -> FlightAirport:
+    return FlightAirport(
+        id=place.id,
+        name=place.name_local or place.name,
+        code=place.scheduled_iata,
+        distance_km=round(distance_km) if distance_km is not None else None,
+    )
+
+
+def distance_km(first: Place, second: Place) -> float:
+    lat1, lat2 = radians(first.latitude), radians(second.latitude)
+    dlon = radians(second.longitude - first.longitude)
+    value = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
+    return 6371 * 2 * asin(min(1, sqrt(value)))
+
+
+def nearby_airports(db: Session, city: Place) -> list[FlightAirport]:
+    statement = scheduled_airports()
+    if city.country_id:
+        statement = statement.where(Place.country_id == city.country_id)
+    candidates = sorted(
+        ((distance_km(city, airport), airport) for airport in db.scalars(statement)),
+        key=lambda pair: (pair[0], -pair[1].importance, pair[1].id),
+    )
+    return [
+        airport_info(airport, distance)
+        for distance, airport in candidates[:AIRPORTS_PER_SEARCH]
+        if distance <= CITY_AIRPORT_DISTANCE_KM
+    ]
+
+
+def country_airports(db: Session, country: Place) -> list[FlightAirport]:
+    airports = list(
+        db.scalars(
+            scheduled_airports()
+            .where(Place.country_id == country.id)
+            .order_by(Place.importance.desc(), Place.name, Place.id)
+        )
+    )
+    major_cities = db.scalars(
+        select(Place)
+        .where(Place.kind == "city", Place.country_id == country.id)
+        .order_by(Place.importance.desc(), Place.id)
+        .limit(15)
+    )
+    hubs = {}
+    for city in major_cities:
+        nearby = [
+            (distance, airport)
+            for airport in airports
+            if (distance := distance_km(city, airport)) <= 80
+        ]
+        best = min(
+            nearby,
+            key=lambda pair: (-pair[1].importance, pair[0], pair[1].id),
+            default=None,
+        )
+        if best:
+            hub = best[1]
+            hubs[hub.id] = hub
+        if len(hubs) == AIRPORTS_PER_SEARCH:
+            break
+    ordered = [
+        *hubs.values(),
+        *(airport for airport in airports if airport.id not in hubs),
+    ]
+    return [airport_info(airport) for airport in ordered]
+
+
+def destination_airports(db: Session, place: Place) -> list[FlightAirport]:
+    if place.kind == "airport":
+        return [airport_info(place)] if place.scheduled_iata else []
+    if place.kind == "city":
+        return nearby_airports(db, place)
+    if place.kind == "country":
+        return country_airports(db, place)
+    raise HTTPException(422, "Выбери город, страну или аэропорт.")
+
+
+@router.get("/airports", response_model=list[FlightAirport])
+def search_airports(db: Db, q: Annotated[str, Query(min_length=2, max_length=100)]):
+    matches = db.scalars(match_places(scheduled_airports(), q).limit(8))
+    airports = {airport.id: airport_info(airport) for airport in matches}
+    city = db.scalar(
+        match_places(select(Place).where(Place.kind == "city"), q).limit(1)
+    )
+    if city:
+        for airport in nearby_airports(db, city):
+            airports.setdefault(airport.id, airport)
+    return list(airports.values())[:10]
+
+
+@router.get("/destinations/{place_id}", response_model=FlightDestinations)
+def destinations(place_id: str, db: Db, request: Request):
+    airports = destination_airports(db, known_place(db, place_id))
+    return FlightDestinations(
+        airports=airports,
+        search_airports=min(len(airports), AIRPORTS_PER_SEARCH),
+        provider_enabled=bool(request.app.state.settings.serpapi_api_key),
+    )
+
+
+def aviasales_link(origin: str, destination: str, query: FlightQuery) -> FlightLink:
+    outward = f"{query.departure:%d%m}"
+    returning = f"{query.return_on:%d%m}" if query.return_on else ""
+    return FlightLink(
+        airport=destination,
+        url=f"https://www.aviasales.ru/search/{origin}{outward}{destination}{returning}{query.adults}",
+    )
+
+
+@router.post("/search", response_model=FlightResults)
+def search(query: FlightQuery, db: Db, request: Request):
+    today = date.today()
+    if query.departure < today:
+        raise HTTPException(422, "Выбери вылет на сегодня или позже.")
+    if query.return_on and query.return_on < query.departure:
+        raise HTTPException(422, "Дата возвращения должна быть после вылета.")
+    if query.departure_token and query.return_on is None:
+        raise HTTPException(422, "Укажи дату обратного рейса.")
+
+    origin = known_place(db, query.origin_id)
+    if not origin.scheduled_iata:
+        raise HTTPException(422, "Выбери аэропорт вылета.")
+    airports = destination_airports(db, known_place(db, query.destination_id))
+    if query.airport_id:
+        airports = [airport for airport in airports if airport.id == query.airport_id]
+    airports = [
+        airport for airport in airports if airport.code != origin.scheduled_iata
+    ]
+    codes = list(dict.fromkeys(airport.code for airport in airports))[
+        :AIRPORTS_PER_SEARCH
+    ]
+    if not codes:
+        raise HTTPException(422, "Выбери другой аэропорт назначения.")
+
+    # Aviasales uses day and month in its links, so only link to the upcoming year.
+    links = (
+        [aviasales_link(origin.scheduled_iata, code, query) for code in codes]
+        if (query.return_on or query.departure) < today + timedelta(days=365)
+        else []
+    )
+    key = request.app.state.settings.serpapi_api_key
+    if not key:
+        return FlightResults(status="unconfigured", alternatives=links)
+    try:
+        offers, google_link = google_flights_search(
+            key,
+            origin.scheduled_iata,
+            codes,
+            query.departure,
+            query.return_on,
+            query.adults,
+            query.departure_token,
+        )
+    except FlightSearchUnavailable:
+        return FlightResults(status="unavailable", alternatives=links)
+    return FlightResults(
+        status="offers" if offers else "empty",
+        offers=offers,
+        google_flights=google_link,
+        alternatives=links,
+    )
