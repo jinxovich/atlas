@@ -1,0 +1,72 @@
+:root {
+  --motion-quick: 140ms;
+  --motion-enter: 190ms;
+  --motion-exit: 145ms;
+  --ease-enter: cubic-bezier(.2, .75, .3, 1);
+}
+
+.view-switch::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: var(--tab-width, 0px);
+  height: 2px;
+  transform: translateX(var(--tab-offset, 0px));
+  background: var(--highlight);
+  opacity: 0;
+  pointer-events: none;
+}
+.view-switch[data-current="true"]::after { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, select, input, textarea, .search-box, .travel-link, .entry-sources a) {
+    transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease,
+      color var(--motion-quick) ease, box-shadow var(--motion-quick) ease, opacity var(--motion-quick) ease;
+  }
+
+  .view-switch::after {
+    transition: transform var(--motion-enter) var(--ease-enter), width var(--motion-enter) var(--ease-enter),
+      opacity var(--motion-quick) ease;
+  }
+
+  :where(.primary, .secondary, .profile-button, .icon-button, .assistant-launch, .assistant-send, .map-navigation button) {
+    transition-property: background-color, border-color, color, box-shadow, opacity, scale;
+    transition-duration: var(--motion-quick);
+    transition-timing-function: var(--ease-enter);
+  }
+  :where(.primary, .secondary, .profile-button, .icon-button, .assistant-launch, .assistant-send, .map-navigation button):active:not(:disabled) {
+    scale: .97;
+    transition-duration: 80ms;
+  }
+
+  .place-list button > svg:not(.visited-tick), .travel-link > svg, .flight-alternatives a > svg {
+    transition: transform var(--motion-quick) var(--ease-enter);
+  }
+  :is(.place-list button, .travel-link, .flight-alternatives a):is(:hover, :focus-visible) > svg:not(.visited-tick) {
+    transform: translateX(3px);
+  }
+
+  :where(.login-card, .panel-content > .detail, .panel-content > .browse:not(.profile-body, .trip-body),
+    .flight-panel, .flight-form, .flight-results, .flight-airports, .entry-status,
+    .place-list, .detail > .visit-form, .profile-form, .trip-itinerary,
+    .notice, .profile-saved, .assistant-context, .assistant-log > .assistant-turn:last-child,
+    .assistant-stop-photo, details[open] > :not(summary)) {
+    animation: content-enter var(--motion-enter) var(--ease-enter);
+  }
+
+  :where(.map-card, .map-message, .atlas-tooltip .maplibregl-popup-content, .stat-count,
+    .marked > svg, .visited-tick) {
+    animation: fade-in var(--motion-quick) var(--ease-enter);
+  }
+}
+
+@keyframes content-enter {
+  from { opacity: .64; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes fade-in {
+  from { opacity: .56; }
+  to { opacity: 1; }
+}

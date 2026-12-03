@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import type { Itinerary } from "./assistantApi";
 import { ItineraryDays } from "./ItineraryDays";
+import { useContentEntrance } from "./motion";
 import type { Trip, TripDetails, TripStatus } from "./trip";
 import "./TripsPanel.css";
 
@@ -62,6 +63,7 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
   const active = trips?.find(({ id }) => id === activeId);
   const planned = category === "planned";
   const items = trips?.filter(({ status }) => status === category);
+  const body = useContentEntrance<HTMLDivElement>(editing ? "form" : active?.id ?? category);
 
   function back() {
     if (editing) setEditing(false);
@@ -127,7 +129,7 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
       </div>}
       {active && !editing && dates(active) && <p className="trip-date"><CalendarDays size={16} /> {dates(active)}</p>}
     </div>
-    <div className="browse trip-body">
+    <div ref={body} className="browse trip-body">
       {error && <p className="notice" role="alert">{error}</p>}
       {editing ? <form className="visit-form trip-form" onSubmit={submit}>
         <label>Название<input name="title" maxLength={120} required defaultValue={active?.title} placeholder="Например, выходные в Тбилиси" /></label>

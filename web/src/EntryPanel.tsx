@@ -51,7 +51,7 @@ export function EntryPanel({
     {guideError && <div className="guide-error" role="alert">
       <p>{guideError}</p><button className="light-button" onClick={onRetry}>Повторить</button>
     </div>}
-    {selected ? <section className="detail entry-detail" aria-label="Правила для направления">
+    {selected ? <section key={selected.id} className="detail entry-detail" aria-label="Правила для направления">
       <button className="light-button back" onClick={onBack}><ArrowLeft size={16} /> К направлениям</button>
       <h2>{placeName(selected)}</h2>
       {selected.kind === "city" && rule && <p className="entry-scope">Правила для страны въезда · {placeName(rule.country)}</p>}
