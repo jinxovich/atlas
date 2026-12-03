@@ -145,8 +145,10 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
     setLoading(true);
     const timeout = window.setTimeout(async () => {
       const params = new URLSearchParams({ q: search, limit: "24" });
-      if (isEntry) params.set("kind", "country");
-      else if (kind !== "all") params.set("kind", kind);
+      if (isEntry) {
+        params.append("kind", "country");
+        params.append("kind", "city");
+      } else if (kind !== "all") params.set("kind", kind);
       try {
         const found = await api<Place[]>("/places?" + params.toString(), { signal: controller.signal });
         if (!controller.signal.aborted) setPlaces(found);
