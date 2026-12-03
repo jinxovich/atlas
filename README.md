@@ -40,6 +40,8 @@ uv run uvicorn trip_jinx.main:app --env-file .env
 
 `TRAVELPAYOUTS_API_TOKEN` включает цены Aviasales в рублях, найденные в поисках за последние 48 часов. Токен задаётся в окружении FastAPI. В карточке показана цена одного билета, а ссылка Aviasales открывает поиск на те же даты с выбранным числом пассажиров. [Документация Aviasales Data API](https://support.travelpayouts.com/hc/en-us/articles/203956163-Aviasales-Data-API)
 
+Для Trip Supporter задай `OPENAI_API_KEY` в окружении FastAPI. `OPENAI_MODEL` по умолчанию равен `gpt-5.4-mini`. Чат передаёт модели сообщения, контекст выбранного места и результаты инструментов. История сохраняется в базе отдельно для каждого аккаунта. [Документация Responses API](https://developers.openai.com/api/docs/guides/function-calling)
+
 ## Выпуск
 
 GitHub Actions проверяет Python, миграции PostgreSQL и сборку PWA на каждой ветке. Push в `main` после слияния запускает подготовку каталога и автоматическую выкладку. Принимающий скрипт проверяет здоровье новой версии и возвращает предыдущую при ошибке запуска.

@@ -148,6 +148,10 @@ def destination_airports(db: Session, place: Place) -> list[FlightAirport]:
 
 @router.get("/airports", response_model=list[FlightAirport])
 def search_airports(db: Db, q: Annotated[str, Query(min_length=2, max_length=100)]):
+    return find_airports(db, q)
+
+
+def find_airports(db: Session, q: str) -> list[FlightAirport]:
     matches = db.scalars(match_places(scheduled_airports(), q).limit(8))
     airports = {airport.id: airport_info(airport) for airport in matches}
     city = db.scalar(
@@ -219,9 +223,12 @@ def prepare_links(query: FlightQuery, db: Db):
 
 @router.post("/prices", response_model=FlightResults)
 def search_prices(query: FlightQuery, db: Db, request: Request):
+    return find_prices(query, db, request.app.state.settings.travelpayouts_api_token)
+
+
+def find_prices(query: FlightQuery, db: Session, token: str) -> FlightResults:
     origin, codes = resolve_route(db, query)
     links = search_links(origin, codes, query)
-    token = request.app.state.settings.travelpayouts_api_token
     if not token:
         return FlightResults(status="unconfigured", alternatives=links)
     try:

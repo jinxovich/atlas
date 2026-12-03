@@ -4,7 +4,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine, select
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import auth, entry, flights, journal
+from . import assistant, auth, entry, flights, journal
 from .config import Settings
 from .db import Db, make_engine
 from .models import Place
@@ -18,6 +18,7 @@ def create_app(
     app.state.settings = settings
     app.state.engine = engine or make_engine(settings)
     app.state.login_attempts = auth.LoginAttempts()
+    app.state.assistant_busy = set()
     app.add_middleware(GZipMiddleware, minimum_size=2048)
 
     @app.middleware("http")
@@ -50,6 +51,7 @@ def create_app(
     app.include_router(journal.router)
     app.include_router(entry.router)
     app.include_router(flights.router)
+    app.include_router(assistant.router)
     if settings.geography_directory.is_dir():
         app.mount(
             "/geo", StaticFiles(directory=settings.geography_directory), name="geo"
