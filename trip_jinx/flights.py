@@ -13,7 +13,7 @@ from .flight_search import (
     FLIGHT_CURRENCY,
     FlightOffer,
     FlightSearchUnavailable,
-    google_flights_search,
+    aviasales_search,
 )
 from .journal import known_place, match_places
 from .models import Place
@@ -44,7 +44,6 @@ class FlightQuery(BaseModel):
     departure: date
     return_on: date | None = None
     adults: int = Field(default=1, ge=1, le=9)
-    departure_token: str | None = Field(default=None, max_length=4096)
 
 
 class FlightLink(BaseModel):
@@ -52,11 +51,15 @@ class FlightLink(BaseModel):
     url: str
 
 
+class FlightListing(FlightOffer):
+    search_url: str | None = None
+
+
 class FlightResults(BaseModel):
     status: Literal["offers", "empty", "unconfigured", "unavailable"]
-    offers: list[FlightOffer] = Field(default_factory=list)
+    offers: list[FlightListing] = Field(default_factory=list)
     currency: str = FLIGHT_CURRENCY
-    google_flights: str | None = None
+    partial: bool = False
     alternatives: list[FlightLink]
 
 
@@ -162,7 +165,7 @@ def destinations(place_id: str, db: Db, request: Request):
     return FlightDestinations(
         airports=airports,
         search_airports=min(len(airports), AIRPORTS_PER_SEARCH),
-        provider_enabled=bool(request.app.state.settings.serpapi_api_key),
+        provider_enabled=bool(request.app.state.settings.travelpayouts_api_token),
     )
 
 
@@ -175,16 +178,12 @@ def aviasales_link(origin: str, destination: str, query: FlightQuery) -> FlightL
     )
 
 
-@router.post("/search", response_model=FlightResults)
-def search(query: FlightQuery, db: Db, request: Request):
+def resolve_route(db: Session, query: FlightQuery) -> tuple[str, list[str]]:
     today = date.today()
     if query.departure < today:
         raise HTTPException(422, "Выбери вылет на сегодня или позже.")
     if query.return_on and query.return_on < query.departure:
         raise HTTPException(422, "Дата возвращения должна быть после вылета.")
-    if query.departure_token and query.return_on is None:
-        raise HTTPException(422, "Укажи дату обратного рейса.")
-
     origin = known_place(db, query.origin_id)
     if not origin.scheduled_iata:
         raise HTTPException(422, "Выбери аэропорт вылета.")
@@ -199,31 +198,45 @@ def search(query: FlightQuery, db: Db, request: Request):
     ]
     if not codes:
         raise HTTPException(422, "Выбери другой аэропорт назначения.")
+    return origin.scheduled_iata, codes
 
+
+def search_links(origin: str, codes: list[str], query: FlightQuery) -> list[FlightLink]:
     # Aviasales uses day and month in its links, so only link to the upcoming year.
-    links = (
-        [aviasales_link(origin.scheduled_iata, code, query) for code in codes]
-        if (query.return_on or query.departure) < today + timedelta(days=365)
-        else []
+    if (query.return_on or query.departure) >= date.today() + timedelta(days=365):
+        return []
+    return [aviasales_link(origin, code, query) for code in codes]
+
+
+@router.post("/search", response_model=FlightResults)
+def prepare_links(query: FlightQuery, db: Db):
+    # Older installed clients expect a different offer format on this endpoint.
+    origin, codes = resolve_route(db, query)
+    return FlightResults(
+        status="unconfigured", alternatives=search_links(origin, codes, query)
     )
-    key = request.app.state.settings.serpapi_api_key
-    if not key:
+
+
+@router.post("/prices", response_model=FlightResults)
+def search_prices(query: FlightQuery, db: Db, request: Request):
+    origin, codes = resolve_route(db, query)
+    links = search_links(origin, codes, query)
+    token = request.app.state.settings.travelpayouts_api_token
+    if not token:
         return FlightResults(status="unconfigured", alternatives=links)
     try:
-        offers, google_link = google_flights_search(
-            key,
-            origin.scheduled_iata,
-            codes,
-            query.departure,
-            query.return_on,
-            query.adults,
-            query.departure_token,
+        offers, partial = aviasales_search(
+            token, origin, codes, query.departure, query.return_on
         )
     except FlightSearchUnavailable:
         return FlightResults(status="unavailable", alternatives=links)
+    urls = {link.airport: link.url for link in links}
     return FlightResults(
         status="offers" if offers else "empty",
-        offers=offers,
-        google_flights=google_link,
+        offers=[
+            FlightListing(**offer.model_dump(), search_url=urls.get(offer.destination))
+            for offer in offers
+        ],
+        partial=partial,
         alternatives=links,
     )

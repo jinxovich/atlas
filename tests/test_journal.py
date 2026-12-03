@@ -157,7 +157,7 @@ def test_flights_resolve_city_and_country_and_prepare_search_links(flight_catalo
             "departure": departure.isoformat(),
             "adults": 2,
         }
-        response = client.post("/api/flights/search", json=payload).json()
+        response = client.post("/api/flights/prices", json=payload).json()
         assert response["status"] == "unconfigured"
         assert response["offers"] == []
         assert (
@@ -166,44 +166,63 @@ def test_flights_resolve_city_and_country_and_prepare_search_links(flight_catalo
         )
         assert (
             client.post(
-                "/api/flights/search", json={**payload, "airport_id": "airport:ABC"}
+                "/api/flights/prices", json={**payload, "airport_id": "airport:ABC"}
             ).status_code
             == 422
         )
 
 
-def test_flights_search_formats_provider_request_and_filters_results(
+def test_flights_return_aviasales_prices_for_exact_airports_and_dates(
     flight_catalog, monkeypatch
 ):
     settings = flight_catalog.state.settings
-    flight_catalog.state.settings = replace(settings, serpapi_api_key="test-key")
+    flight_catalog.state.settings = replace(
+        settings, travelpayouts_api_token="fixture-token"
+    )
     departure = date.today() + timedelta(days=14)
     return_date = departure + timedelta(days=7)
-    requests = []
+    requests = {}
     offer = {
+        "origin": "NYC",
+        "origin_airport": "JFK",
+        "destination": "IST",
+        "destination_airport": "IST",
         "price": 48000,
-        "total_duration": 565,
-        "departure_token": "fixture-outbound",
-        "flights": [
-            {
-                "departure_airport": {"id": "JFK", "time": f"{departure} 10:00"},
-                "arrival_airport": {"id": "IST", "time": f"{departure} 19:25"},
-                "airline": "Test Carrier",
-                "flight_number": "TC 10",
-            }
-        ],
+        "departure_at": f"{departure}T10:00:00-05:00",
+        "return_at": f"{return_date}T14:00:00+03:00",
+        "airline": "TK",
+        "flight_number": 10,
+        "transfers": 0,
+        "return_transfers": 1,
+        "duration_to": 565,
+        "duration_back": 660,
     }
 
     def provider(url, *, timeout):
-        requests.append(parse_qs(urlsplit(url).query))
+        target = urlsplit(url)
+        assert target.netloc == "api.travelpayouts.com"
+        assert target.path == "/aviasales/v3/prices_for_dates"
+        params = parse_qs(target.query)
+        destination = params["destination"][0]
+        requests[destination] = params
+        if destination == "SAW":
+            raise TimeoutError
         return BytesIO(
             json.dumps(
                 {
-                    "best_flights": [offer, {"price": 20}],
-                    "other_flights": [{**offer, "price": 64000}],
-                    "search_metadata": {
-                        "google_flights_url": "https://www.google.com/travel/flights"
-                    },
+                    "success": True,
+                    "currency": "rub",
+                    "data": [
+                        {**offer, "price": 64000},
+                        {**offer, "destination_airport": "ABC", "price": 1000},
+                        {
+                            **offer,
+                            "return_at": f"{departure}T14:00:00+03:00",
+                            "price": 2000,
+                        },
+                        offer,
+                        {"price": 20},
+                    ],
                 }
             ).encode()
         )
@@ -216,22 +235,34 @@ def test_flights_search_formats_provider_request_and_filters_results(
             "destination_id": "city:IST",
             "departure": departure.isoformat(),
             "return_on": return_date.isoformat(),
+            "adults": 2,
         }
-        response = client.post("/api/flights/search", json=payload).json()
+        response = client.post("/api/flights/prices", json=payload).json()
         assert response["status"] == "offers"
+        assert response["partial"]
         assert [offer["price"] for offer in response["offers"]] == [48000, 64000]
-        assert response["offers"][0]["flights"][0]["departure_airport"]["id"] == "JFK"
-        assert requests[0]["arrival_id"] == ["IST,SAW"]
-        assert requests[0]["return_date"] == [return_date.isoformat()]
-        assert requests[0]["type"] == ["1"]
-        token = response["offers"][0]["departure_token"]
+        fare = response["offers"][0]
+        assert fare["origin"] == "JFK"
+        assert fare["return_transfers"] == 1
+        assert fare["flight_number"] == "10"
         assert (
-            client.post(
-                "/api/flights/search", json={**payload, "departure_token": token}
-            ).status_code
-            == 200
+            fare["search_url"]
+            == f"https://www.aviasales.ru/search/JFK{departure:%d%m}IST{return_date:%d%m}2"
         )
-        assert requests[1]["departure_token"] == [token]
+        assert set(requests) == {"IST", "SAW"}
+        assert requests["IST"]["return_at"] == [return_date.isoformat()]
+        assert requests["IST"]["one_way"] == ["false"]
+        assert "adults" not in requests["IST"]
+        assert "fixture-token" not in json.dumps(response)
+
+        old_client = client.post("/api/flights/search", json=payload).json()
+        assert old_client["offers"] == []
+        assert len(old_client["alternatives"]) == 2
+        failed = client.post(
+            "/api/flights/prices", json={**payload, "airport_id": "airport:SAW"}
+        ).json()
+        assert failed["status"] == "unavailable"
+        assert len(failed["alternatives"]) == 1
 
 
 def test_city_layer_picks_cities_in_bounds_and_crosses_the_dateline(app):

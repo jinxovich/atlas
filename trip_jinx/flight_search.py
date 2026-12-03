@@ -1,102 +1,121 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
-from urllib.parse import urlencode, urlsplit
+from typing import Annotated
+from urllib.parse import urlencode
 from urllib.request import urlopen
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 FLIGHT_CURRENCY = "RUB"
-
-
-class AirportTime(BaseModel):
-    id: str
-    time: datetime
-
-
-class FlightLeg(BaseModel):
-    departure_airport: AirportTime
-    arrival_airport: AirportTime
-    airline: str
-    flight_number: str = ""
+AirportCode = Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
 
 
 class FlightOffer(BaseModel):
-    flights: list[FlightLeg] = Field(min_length=1)
-    total_duration: int = Field(ge=1)
-    price: int = Field(ge=0)
-    departure_token: str | None = None
+    origin: AirportCode
+    destination: AirportCode
+    departure_at: datetime
+    return_at: datetime | None = None
+    price: float = Field(gt=0, allow_inf_nan=False)
+    airline: str | None = None
+    flight_number: str | None = Field(default=None, coerce_numbers_to_str=True)
+    transfers: int | None = Field(default=None, ge=0)
+    return_transfers: int | None = Field(default=None, ge=0)
+    duration_to: int | None = Field(default=None, ge=0)
+    duration_back: int | None = Field(default=None, ge=0)
+
+    @field_validator("return_at", mode="before")
+    @classmethod
+    def empty_return(cls, value):
+        return value or None
 
 
 class FlightSearchUnavailable(Exception):
     pass
 
 
-def google_flights_search(
-    api_key: str,
+def prices_for_dates(
+    token: str,
     origin: str,
-    destinations: list[str],
+    destination: str,
     departure: date,
     return_on: date | None,
-    adults: int,
-    departure_token: str | None,
-) -> tuple[list[FlightOffer], str | None]:
+) -> list[FlightOffer]:
     parameters = {
-        "engine": "google_flights",
-        "api_key": api_key,
-        "departure_id": origin,
-        "arrival_id": ",".join(destinations),
-        "outbound_date": departure.isoformat(),
-        "type": "1" if return_on else "2",
-        "adults": str(adults),
-        "currency": FLIGHT_CURRENCY,
-        "hl": "ru",
+        "origin": origin,
+        "destination": destination,
+        "departure_at": departure.isoformat(),
+        "one_way": "false" if return_on else "true",
+        "currency": FLIGHT_CURRENCY.lower(),
+        "market": "ru",
+        "sorting": "price",
+        "limit": "10",
+        "token": token,
     }
     if return_on:
-        parameters["return_date"] = return_on.isoformat()
-    if departure_token:
-        parameters["departure_token"] = departure_token
+        parameters["return_at"] = return_on.isoformat()
 
     try:
         with urlopen(
-            "https://serpapi.com/search.json?" + urlencode(parameters), timeout=12
+            "https://api.travelpayouts.com/aviasales/v3/prices_for_dates?"
+            + urlencode(parameters),
+            timeout=10,
         ) as response:
             data = json.load(response)
     except (OSError, ValueError):
         raise FlightSearchUnavailable from None
-    if not isinstance(data, dict):
-        raise FlightSearchUnavailable
-    if error := data.get("error"):
-        if isinstance(error, str) and "no flights" in error.lower():
-            return [], None
+    if (
+        not isinstance(data, dict)
+        or data.get("success") is not True
+        or not isinstance(data.get("data"), list)
+        or str(data.get("currency", FLIGHT_CURRENCY)).upper() != FLIGHT_CURRENCY
+    ):
         raise FlightSearchUnavailable
 
     offers = []
-    for group in ("best_flights", "other_flights"):
-        results = data.get(group) or []
-        if not isinstance(results, list):
+    for row in data["data"]:
+        if not isinstance(row, dict):
             continue
-        for result in results:
-            try:
-                offers.append(FlightOffer.model_validate(result))
-            except ValidationError:
-                continue
-    offers.sort(key=lambda offer: (offer.price, offer.total_duration))
-    metadata = data.get("search_metadata")
-    link = metadata.get("google_flights_url") if isinstance(metadata, dict) else None
-    return offers[:12], google_flights_url(link)
+        try:
+            offer = FlightOffer.model_validate(
+                {
+                    **row,
+                    "origin": row.get("origin_airport") or row.get("origin"),
+                    "destination": row.get("destination_airport")
+                    or row.get("destination"),
+                }
+            )
+        except ValidationError:
+            continue
+        returned_on = offer.return_at.date() if offer.return_at else None
+        if (
+            offer.origin == origin
+            and offer.destination == destination
+            and offer.departure_at.date() == departure
+            and returned_on == return_on
+        ):
+            offers.append(offer)
+    return offers
 
 
-def google_flights_url(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        url = urlsplit(value)
-    except ValueError:
-        return None
-    if (
-        url.scheme == "https"
-        and url.netloc in ("www.google.com", "google.com")
-        and url.path.rstrip("/") in ("/travel/flights", "/travel/flights/search")
-    ):
-        return value
-    return None
+def aviasales_search(
+    token: str,
+    origin: str,
+    destinations: list[str],
+    departure: date,
+    return_on: date | None,
+) -> tuple[list[FlightOffer], bool]:
+    def lookup(destination: str) -> list[FlightOffer] | None:
+        try:
+            return prices_for_dates(token, origin, destination, departure, return_on)
+        except FlightSearchUnavailable:
+            return None
+
+    with ThreadPoolExecutor(max_workers=len(destinations)) as workers:
+        batches = list(workers.map(lookup, destinations))
+    available = [batch for batch in batches if batch is not None]
+    if not available:
+        raise FlightSearchUnavailable
+    offers = [offer for batch in available for offer in batch]
+    offers.sort(key=lambda offer: offer.price)
+    return offers[:12], len(available) < len(destinations)
