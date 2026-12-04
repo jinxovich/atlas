@@ -114,6 +114,7 @@ class AssistantTurn(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     message: Mapped[str] = mapped_column(Text)
     place: Mapped[dict | None] = mapped_column(JSON)
+    places: Mapped[list[dict] | None] = mapped_column(JSON)
     reply: Mapped[dict] = mapped_column(JSON)
 
 

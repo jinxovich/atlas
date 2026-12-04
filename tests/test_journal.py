@@ -1306,6 +1306,75 @@ def test_conversations_keep_context_and_history_separate(app, monkeypatch):
     assert guest.post(chat_path, json=first).status_code == 404
 
 
+def test_assistant_keeps_multiple_context_places_in_message_history(
+    app, flight_catalog, monkeypatch
+):
+    app.state.settings = replace(app.state.settings, selectel_api_key="fake")
+    requests = []
+
+    async def answer(tools, messages, finish, _metrics):
+        requests.append((tools.place, messages))
+        turn = await finish(assistant.Reply(text="План готов."))
+        yield assistant.event("done", turn=turn.model_dump(mode="json"))
+
+    monkeypatch.setattr(assistant, "generate", answer)
+    with Session(app.state.engine) as db:
+        owner_id = db.scalar(sa.select(Account.id).where(Account.username == "jinx"))
+        legacy_place = assistant.PlaceInfo.model_validate(db.get(Place, "city:NYC"))
+        db.add(
+            AssistantTurn(
+                account_id=owner_id,
+                id=str(uuid4()),
+                message="Старое сообщение",
+                created_at=datetime.now(UTC) - timedelta(days=1),
+                place=legacy_place.model_dump(mode="json"),
+                reply=assistant.Reply(text="Ответ").model_dump(mode="json"),
+            )
+        )
+        db.commit()
+
+    client = TestClient(app)
+    assert log_in(client).status_code == 200
+    path = "/api/assistant"
+    ids = ["city:IST", "city:NYC"]
+    submission = {
+        "id": str(uuid4()),
+        "message": "Сравни города",
+        "place_ids": [*ids, ids[0]],
+    }
+
+    assert (
+        client.post(path, json={**submission, "place_ids": ["unknown"]}).status_code
+        == 404
+    )
+    assert (
+        client.post(path, json={**submission, "place_ids": ids * 6}).status_code == 422
+    )
+    done = assistant_events(client.post(path, json=submission))[-1]
+    assert done["type"] == "done"
+    assert [place["id"] for place in done["turn"]["places"]] == ids
+    assert done["turn"]["place"]["id"] == ids[0]
+    assert assistant_events(client.post(path, json=submission)) == [done]
+
+    follow_up = {"id": str(uuid4()), "message": "С чего начать?", "place_ids": []}
+    assert (
+        assistant_events(client.post(path, json=follow_up))[-1]["turn"]["places"] == []
+    )
+    assert len(requests) == 2
+    assert requests[0][0] is None
+    for messages in (requests[0][1], requests[1][1]):
+        assert json.loads(messages[0]["content"])["выбрано_на_карте"]["id"] == ids[1]
+        assert [
+            place["id"]
+            for place in json.loads(messages[2]["content"])["выбрано_на_карте"]
+        ] == ids
+
+    old, saved, latest = client.get(path).json()["turns"]
+    assert old["places"] == [old["place"]]
+    assert saved == done["turn"]
+    assert latest["places"] == [] and latest["place"] is None
+
+
 def test_travel_profile_is_private_and_passed_to_the_assistant(app, monkeypatch):
     app.state.settings = replace(app.state.settings, selectel_api_key="fake")
     requests = []

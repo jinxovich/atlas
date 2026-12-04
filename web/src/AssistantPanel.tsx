@@ -1,6 +1,6 @@
-import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, PanelLeft, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, PanelLeft, Plus, Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, placeName, type Place } from "./api";
+import { api, placeCountryName, placeName, type Place } from "./api";
 import { chatHistoryPath, sendMessage, type ChatHistory, type Conversation, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
@@ -28,6 +28,7 @@ const russianDate = new Intl.DateTimeFormat("ru", {
 });
 const dateLabel = (value: string) => russianDate.format(new Date(value + "T00:00:00Z"));
 const compactAssistant = "(max-width: 760px)";
+const maxContextPlaces = 10;
 
 function storedChat(key: string) {
   try { return window.localStorage.getItem(key) || null; }
@@ -106,10 +107,74 @@ function Answer({ turnId, reply, onPlace, saved, showError, onTripChange }: {
   </div>;
 }
 
-function UserMessage({ text, place }: { text: string; place: Place | null }) {
+function UserMessage({ text, places }: { text: string; places: Place[] }) {
   return <div className="assistant-user">
-    {place && <div className="assistant-meta"><MapPin size={13} /> {placeName(place)}</div>}
+    {places.length > 0 && <div className="assistant-meta assistant-message-places">
+      <MapPin size={13} aria-hidden="true" /><span>{places.map(placeName).join(" · ")}</span>
+    </div>}
     <p className="assistant-text">{text}</p>
+  </div>;
+}
+
+function ContextCitySearch({ places, onAdd, onClose, showError }: {
+  places: Place[];
+  onAdd: (place: Place) => void;
+  onClose: () => void;
+  showError: Props["showError"];
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<Place[] | null>(null);
+  const [error, setError] = useState("");
+  const term = query.trim();
+
+  useEffect(() => {
+    if (!term) return;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(async () => {
+      const params = new URLSearchParams({ q: term, kind: "city", limit: "8" });
+      try {
+        const found = await api<Place[]>("/places?" + params, { signal: controller.signal });
+        if (!controller.signal.aborted) setResults(found);
+      } catch (failure) {
+        if (!controller.signal.aborted) showError(failure, setError);
+      }
+    }, 160);
+    return () => { window.clearTimeout(timeout); controller.abort(); };
+  }, [term, showError]);
+
+  return <div className="assistant-city-search" onKeyDown={(event) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+    }
+  }}>
+    <label className="search-box">
+      <Search size={16} aria-hidden="true" />
+      <input type="search" autoFocus aria-label="Поиск города для контекста" placeholder="Название города"
+        value={query} maxLength={100} onChange={(event) => {
+          if (event.target.value.trim() !== term) {
+            setResults(null);
+            setError("");
+          }
+          setQuery(event.target.value);
+        }} onKeyDown={(event) => {
+          if (event.key === "Enter") event.preventDefault();
+        }} />
+    </label>
+    {error && <p className="assistant-error" role="alert">{error}</p>}
+    {term && !error && !results && <p className="assistant-meta" role="status">Ищу города…</p>}
+    {results?.length === 0 && <p className="assistant-meta" role="status">Города не найдены.</p>}
+    {results && results.length > 0 && <ul aria-label="Найденные города">
+      {results.map((place) => {
+        const added = places.some(({ id }) => id === place.id);
+        return <li key={place.id}>
+          <button type="button" className="light-button" disabled={added} onClick={() => onAdd(place)}>
+            {added ? <Check size={15} /> : <Plus size={15} />}
+            <span>{[placeName(place), placeCountryName(place)].filter(Boolean).join(" · ")}</span>
+          </button>
+        </li>;
+      })}
+    </ul>}
   </div>;
 }
 
@@ -127,8 +192,9 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [message, setMessage] = useState("");
-  const [ignored, setIgnored] = useState<Place | null>(null);
-  const [pending, setPending] = useState<{ text: string; place: Place | null; startedAt: number } | null>(null);
+  const [contexts, setContexts] = useState(new Map<string | null, Place[]>());
+  const [contextSearchOpen, setContextSearchOpen] = useState(false);
+  const [pending, setPending] = useState<{ text: string; places: Place[]; startedAt: number } | null>(null);
   const [metrics, setMetrics] = useState<ReplyMetrics | null>(null);
   const [status, setStatus] = useState("");
   const [draftReply, setDraftReply] = useState("");
@@ -140,6 +206,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const sidebar = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const contextToggle = useRef<HTMLButtonElement>(null);
   const active = useRef<AbortController | null>(null);
   const attempt = useRef<OutgoingMessage | null>(null);
   const loadVersion = useRef(0);
@@ -148,9 +215,20 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const anchor = useRef<{ top: number; height: number } | null>(null);
   const drafts = useRef(new Map<string | null, string>());
   const follow = useRef(true);
-  const place = selected === ignored ? null : selected;
+  const places = contexts.get(chatId) ?? (selected ? [selected] : []);
+  const canCompose = Boolean(history?.enabled) && !pending && !creating;
+  const contextFull = places.length >= maxContextPlaces;
   const knownChat = chats?.some(({ id }) => id === chatId) ?? false;
   const expanded = open && visible;
+
+  function updateContext(next: Place[]) {
+    setContexts((current) => new Map(current).set(chatId, next));
+  }
+
+  function closeContextSearch() {
+    setContextSearchOpen(false);
+    contextToggle.current?.focus({ preventScroll: true });
+  }
 
   useLayoutEffect(() => {
     if (expanded) setPresent(true);
@@ -268,6 +346,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     setOlderError("");
     drafts.current.set(chatId, message);
     setMessage(drafts.current.get(id) ?? "");
+    setContextSearchOpen(false);
     setHistory(null);
     setLoadError("");
     setError("");
@@ -330,10 +409,12 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     event.preventDefault();
     const text = message.trim();
     if (!text || active.current || creating || !history?.enabled) return;
-    const placeId = place?.id ?? null;
-    const outgoing = attempt.current?.message === text && attempt.current.place_id === placeId && attempt.current.conversation_id === chatId
-      ? attempt.current
-      : { id: crypto.randomUUID(), message: text, place_id: placeId, conversation_id: chatId };
+    const placeIds = places.map(({ id }) => id);
+    const previous = attempt.current;
+    const outgoing = previous?.message === text && previous.conversation_id === chatId
+      && previous.place_ids.length === placeIds.length && previous.place_ids.every((id, index) => id === placeIds[index])
+      ? previous
+      : { id: crypto.randomUUID(), message: text, place_ids: placeIds, conversation_id: chatId };
     attempt.current = outgoing;
     const controller = new AbortController();
     active.current = controller;
@@ -342,10 +423,11 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     setError("");
     setLoadError("");
     setMessage("");
+    setContextSearchOpen(false);
     setDraftReply("");
     setMetrics(null);
     setStatus("Готовлю ответ…");
-    setPending({ text, place, startedAt: performance.now() });
+    setPending({ text, places, startedAt: performance.now() });
     try {
       const turn = await sendMessage(outgoing, controller.signal, (update) => {
         if (update.type === "status") {
@@ -452,7 +534,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
             Для работы чата нужно подключить модель.
           </p>}
           {history?.enabled && !history.turns.length && !pending && <p className="assistant-info">
-            Расскажи, куда хочешь поехать и что тебе интересно. Можно начать с места на карте.
+            Расскажи, куда хочешь поехать и что тебе интересно.
           </p>}
           {history?.has_older && <div className="assistant-older">
             <button type="button" className="light-button" onClick={loadOlder} disabled={olderLoading || Boolean(pending)}>
@@ -461,25 +543,39 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
             {olderError && <p className="assistant-error" role="alert">{olderError}</p>}
           </div>}
           {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
-            <UserMessage text={turn.message} place={turn.place} />
+            <UserMessage text={turn.message} places={turn.places ?? (turn.place ? [turn.place] : [])} />
             <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} saved={savedTurns.has(turn.id)}
               showError={showError} onTripChange={onTripChange} />
           </article>)}
           {pending && <div className="assistant-turn">
-            <UserMessage text={pending.text} place={pending.place} />
+            <UserMessage text={pending.text} places={pending.places} />
             <AssistantMetrics metrics={metrics} startedAt={pending.startedAt} status={status} />
             {draftReply && <div aria-live="off"><AssistantMarkdown text={draftReply} /></div>}
           </div>}
         </div>
         <form className="assistant-composer" onSubmit={submit}>
-          {place && <div className="assistant-context">
-            <MapPin size={15} aria-hidden="true" /><span>{placeName(place)}</span>
-            <button type="button" aria-label="Убрать место из контекста" onClick={() => setIgnored(place)}><X size={14} /></button>
-          </div>}
+          <div className="assistant-context-list" role="group" aria-label="Места в контексте">
+            {places.map((place) => <div key={place.id} className="assistant-context">
+              <MapPin size={15} aria-hidden="true" /><span title={placeName(place)}>{placeName(place)}</span>
+              <button type="button" aria-label={`Убрать из контекста: ${placeName(place)}`} disabled={!canCompose}
+                onClick={() => updateContext(places.filter(({ id }) => id !== place.id))}><X size={14} /></button>
+            </div>)}
+            {contextFull ? <span className="assistant-meta">До {maxContextPlaces} мест</span> :
+              <button type="button" className="light-button assistant-context-add" ref={contextToggle}
+                aria-expanded={contextSearchOpen} disabled={!canCompose}
+                onClick={() => setContextSearchOpen((value) => !value)}>
+                <Plus size={16} /> Добавить город
+              </button>}
+          </div>
+          {contextSearchOpen && canCompose && !contextFull && <ContextCitySearch places={places} showError={showError}
+            onClose={closeContextSearch} onAdd={(place) => {
+              updateContext([...places, place]);
+              closeContextSearch();
+            }} />}
           {error && <p role="alert" className="assistant-error">{error}</p>}
           <div className="assistant-input-row">
             <textarea rows={1} ref={input} value={message} maxLength={3000} placeholder="Спланируй поездку…"
-              aria-label="Сообщение для Trip Supporter" disabled={!history?.enabled || Boolean(pending) || creating}
+              aria-label="Сообщение для Trip Supporter" disabled={!canCompose}
               onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
@@ -487,7 +583,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
                 }
               }} />
             <button className="assistant-send" aria-label="Отправить" type="submit"
-              disabled={!history?.enabled || !message.trim() || Boolean(pending) || creating}>
+              disabled={!canCompose || !message.trim()}>
               <ArrowUp size={21} />
             </button>
           </div>

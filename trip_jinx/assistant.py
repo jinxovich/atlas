@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from openai import APIError, AsyncOpenAI
 from openai.types.responses import Response
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, computed_field
 from sqlalchemy import Engine, select, tuple_
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -52,13 +52,17 @@ router.include_router(assistant_conversations.router)
 logger = logging.getLogger(__name__)
 HISTORY_LIMIT = 40
 MODEL_HISTORY = 8
+MAX_CONTEXT_PLACES = 10
+PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
 STREAM_HEADERS = {"X-Accel-Buffering": "no"}
 
 INSTRUCTIONS = """
 Ты Trip Supporter, помощник по путешествиям в атласе Trip Jinx.
 Отвечай на языке пользователя. Пользователь пишет свободным текстом.
-Выбранное место с карты — подсказка для текущего сообщения. Явное пожелание
-пользователя важнее. Если запрос неоднозначный, уточни, какую поездку обсуждаете.
+Выбранные места — контекст текущего сообщения. Учитывай их при составлении
+маршрута или сравнении городов. Явное пожелание пользователя важнее.
+Если запрос неоднозначный, уточни, какую поездку обсуждаете. Когда выбрано
+несколько мест, передавай явный ID назначения в check_entry_rules и find_flights.
 Профиль путешественника задаёт предпочтения по умолчанию. Если в сообщении нет
 города вылета, используй город из профиля. Явно названный город и пожелания в
 текущем диалоге важнее профиля. Не упоминай данные профиля без необходимости.
@@ -91,7 +95,10 @@ INSTRUCTIONS = """
 class ChatMessage(BaseModel):
     id: UUID
     message: Annotated[str, Field(min_length=1, max_length=3000)]
-    place_id: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    place_id: PlaceId | None = None
+    place_ids: Annotated[list[PlaceId], Field(max_length=MAX_CONTEXT_PLACES)] | None = (
+        None
+    )
     conversation_id: UUID | None = None
     stream_metrics: bool = False
 
@@ -113,8 +120,13 @@ class Reply(BaseModel):
 class Turn(BaseModel):
     id: str
     message: str
-    place: PlaceInfo | None = None
+    places: list[PlaceInfo] = Field(default_factory=list)
     reply: Reply
+
+    @computed_field
+    @property
+    def place(self) -> PlaceInfo | None:
+        return self.places[0] if self.places else None
 
 
 class ChatHistory(BaseModel):
@@ -135,7 +147,9 @@ def turn_view(turn: AssistantTurn) -> Turn:
     return Turn(
         id=turn.id,
         message=turn.message,
-        place=turn.place,
+        places=turn.places
+        if turn.places is not None
+        else ([turn.place] if turn.place else []),
         reply=turn.reply,
     )
 
@@ -223,6 +237,7 @@ def save_turn(
                 created_at=created_at,
                 message=turn.message,
                 place=turn.place.model_dump(mode="json") if turn.place else None,
+                places=[place.model_dump(mode="json") for place in turn.places],
                 reply=turn.reply.model_dump(mode="json"),
             )
         )
@@ -243,13 +258,17 @@ def save_turn(
 
 
 def chat_input(
-    message: str, place: PlaceInfo | None, profile: TravelProfile | None = None
+    message: str, places: list[PlaceInfo], profile: TravelProfile | None = None
 ) -> dict:
     context = {}
-    if place:
-        context["выбрано_на_карте"] = place.model_dump(
-            include={"id", "kind", "name", "name_local", "country_id", "code"}
-        )
+    if places:
+        selected = [
+            place.model_dump(
+                include={"id", "kind", "name", "name_local", "country_id", "code"}
+            )
+            for place in places
+        ]
+        context["выбрано_на_карте"] = selected[0] if len(selected) == 1 else selected
     if profile:
         defaults = profile.model_dump(exclude_none=True)
         if defaults:
@@ -261,11 +280,11 @@ def chat_input(
 
 
 def model_input(
-    history: list[Turn], message: str, place: PlaceInfo | None, profile: TravelProfile
+    history: list[Turn], message: str, places: list[PlaceInfo], profile: TravelProfile
 ) -> list:
     messages = []
     for turn in history:
-        messages.append(chat_input(turn.message, turn.place))
+        messages.append(chat_input(turn.message, turn.places))
         reply = turn.reply.text
         if turn.reply.itinerary:
             reply += "\nПоказанный маршрут:\n" + turn.reply.itinerary.model_dump_json()
@@ -275,7 +294,7 @@ def model_input(
                 ensure_ascii=False,
             )
         messages.append({"role": "assistant", "content": reply})
-    messages.append(chat_input(message, place, profile))
+    messages.append(chat_input(message, places, profile))
     return messages
 
 
@@ -638,11 +657,13 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
         raise HTTPException(422, "Напиши сообщение.")
     if not state.settings.assistant_enabled:
         raise HTTPException(503, "Для работы чата нужно подключить модель.")
-    place = (
-        PlaceInfo.model_validate(known_place(db, payload.place_id))
-        if payload.place_id
-        else None
-    )
+    place_ids = payload.place_ids
+    if place_ids is None:
+        place_ids = [payload.place_id] if payload.place_id else []
+    places = [
+        PlaceInfo.model_validate(known_place(db, place_id))
+        for place_id in dict.fromkeys(place_ids)
+    ]
     recent = db.scalars(conversation_turns(account_id, chat_id).limit(MODEL_HISTORY))
     history = [turn_view(turn) for turn in reversed(list(recent))]
     travel_profile = TravelProfile.model_validate(account)
@@ -654,7 +675,7 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
             state.engine,
             account_id,
             chat_id,
-            Turn(id=turn_id, message=message, place=place, reply=reply),
+            Turn(id=turn_id, message=message, places=places, reply=reply),
             history[-1].id if history else None,
         )
 
@@ -672,12 +693,12 @@ def send(payload: ChatMessage, request: Request, db: Db, account: CurrentAccount
                 tools = AssistantTools(
                     state.engine,
                     state.settings,
-                    place,
+                    places[0] if len(places) == 1 else None,
                     passport_country=travel_profile.passport_country,
                 )
                 async for update in generate(
                     tools,
-                    model_input(history, message, place, travel_profile),
+                    model_input(history, message, places, travel_profile),
                     finish,
                     metrics,
                 ):
