@@ -242,6 +242,15 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
     map.current = current;
     current.on("load", () => {
       current.on("zoom", () => updateProjection(current, globeBlend.current));
+      if (!guest) {
+        const family = getComputedStyle(document.documentElement).getPropertyValue("--font-family").trim();
+        if (family) {
+          // Load both Latin and Cyrillic before the map rasterizes and caches its glyphs.
+          void document.fonts.load(`400 16px ${family}`, "AaАа").catch(() => []).then(() => {
+            if (map.current === current) current.setLayoutProperty("catalog-city-labels", "text-font", [family, "sans-serif"]);
+          });
+        }
+      }
       setReady(true);
     });
     current.on("error", () => setMapError("Не удалось загрузить слой карты."));

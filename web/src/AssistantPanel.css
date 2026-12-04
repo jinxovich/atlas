@@ -64,7 +64,7 @@
   background: var(--paper);
 }
 
-.assistant-header h2 { flex: 1; font: 400 1.31rem/1.2 var(--serif); }
+.assistant-header h2 { flex: 1; font: 600 1.31rem/1.2 var(--font-ui); }
 .assistant-header button { border-radius: 4px; }
 .assistant-history-toggle[aria-expanded="true"] { color: var(--ink); background: var(--wash); }
 
@@ -201,7 +201,7 @@
   background: var(--paper);
 }
 
-.assistant-artifact h3 { font: 400 1.17rem/1.25 var(--serif); }
+.assistant-artifact h3 { font: 600 1.17rem/1.25 var(--font-ui); }
 .assistant-artifact .flight-results { margin-top: 9px; padding-top: 8px; }
 .assistant-artifact .flight-result-title h2 { font-size: 1rem; }
 .assistant-artifact .flight-offer-times { flex-wrap: wrap; gap: 1px 5px; }
