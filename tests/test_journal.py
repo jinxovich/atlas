@@ -461,9 +461,13 @@ def test_accounts_have_independent_marks_and_visit_ids(app):
     with TestClient(app) as first, TestClient(app) as second:
         assert log_in(first).status_code == 200
         assert log_in(second, "traveler", GUEST_PASSWORD).json() == {
-            "username": "traveler"
+            "username": "traveler",
+            "can_manage_accounts": False,
         }
-        assert second.get("/api/auth/session").json() == {"username": "traveler"}
+        assert second.get("/api/auth/session").json() == {
+            "username": "traveler",
+            "can_manage_accounts": False,
+        }
         place_id = "city:NYC"
         mark_path = f"/api/journal/marks/{place_id}"
         visits_path = f"/api/journal/places/{place_id}/visits"
@@ -556,7 +560,13 @@ def test_account_migration_keeps_the_existing_owner_journal_and_session(
         command.upgrade(config, "head")
         with TestClient(create_app(settings, engine)) as client:
             client.cookies.set(COOKIE, legacy_cookie)
-            assert client.get("/api/auth/session").json() == {"username": "first-owner"}
+            assert client.get("/api/auth/session").json() == {
+                "username": "first-owner",
+                "can_manage_accounts": True,
+            }
+            assert client.get("/api/accounts").json() == [
+                {"username": "first-owner", "created_at": None, "last_login_at": None}
+            ]
             (saved,) = client.get("/api/journal").json()["entries"]
             assert saved["marked"] and saved["place"]["id"] == "country:TUR"
             assert saved["visits"] == [
@@ -710,10 +720,65 @@ def test_access_and_session_revocation(app):
         )
         assert log_in(client).status_code == 200
         cookie = client.cookies.get("trip_jinx_session")
-        assert client.get("/api/auth/session").json() == {"username": "jinx"}
+        assert client.get("/api/auth/session").json() == {
+            "username": "jinx",
+            "can_manage_accounts": True,
+        }
         assert client.post("/api/auth/logout").status_code == 204
         client.cookies.set("trip_jinx_session", cookie)
         assert client.get("/api/journal").status_code == 401
+
+
+def test_owner_can_create_accounts_and_track_successful_logins(app):
+    endpoint = "/api/accounts"
+    credentials = {"username": "new-traveler", "password": GUEST_PASSWORD}
+    with TestClient(app) as owner, TestClient(app) as traveler:
+        assert owner.get(endpoint).status_code == 401
+        assert owner.post(endpoint, json=credentials).status_code == 401
+        assert log_in(traveler, "traveler", GUEST_PASSWORD).status_code == 200
+        assert traveler.get(endpoint).status_code == 403
+        assert traveler.post(endpoint, json=credentials).status_code == 403
+
+        assert log_in(owner).json() == {"username": "jinx", "can_manage_accounts": True}
+        assert (
+            owner.post(endpoint, json={**credentials, "username": " bad"}).status_code
+            == 422
+        )
+        assert (
+            owner.post(endpoint, json={**credentials, "password": "short"}).status_code
+            == 422
+        )
+        assert (
+            owner.post(
+                endpoint, json=credentials, headers={"Origin": "https://elsewhere.test"}
+            ).status_code
+            == 403
+        )
+        response = owner.post(endpoint, json=credentials)
+        assert response.status_code == 201
+        created = response.json()
+        assert set(created) == {"username", "created_at", "last_login_at"}
+        assert created["username"] == credentials["username"]
+        assert datetime.fromisoformat(created["created_at"]).tzinfo == UTC
+        assert created["last_login_at"] is None
+        assert owner.post(endpoint, json=credentials).status_code == 409
+
+        assert log_in(traveler, credentials["username"], "wrong").status_code == 401
+        assert created in owner.get(endpoint).json()
+        assert (
+            log_in(traveler, credentials["username"], GUEST_PASSWORD).status_code == 200
+        )
+        assert traveler.get("/api/journal").json()["entries"] == []
+        assert traveler.post("/api/auth/logout").status_code == 204
+        (updated,) = [
+            row
+            for row in owner.get(endpoint).json()
+            if row["username"] == created["username"]
+        ]
+        assert updated["created_at"] == created["created_at"]
+        assert datetime.fromisoformat(
+            updated["last_login_at"]
+        ) >= datetime.fromisoformat(created["created_at"])
 
 
 def test_marks_sync_and_roll_up_without_counting_transit(app):

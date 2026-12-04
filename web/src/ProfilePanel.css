@@ -118,6 +118,18 @@
 .profile-session { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
 .profile-session .light-button { justify-content: flex-start; text-align: left; min-height: 44px; }
 
+.accounts-card { grid-column: 1 / -1; }
+.accounts-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.accounts-table { width: 100%; margin-top: 12px; border-collapse: collapse; table-layout: fixed; font-size: .88rem; }
+.accounts-table th, .accounts-table td { border-bottom: 1px solid var(--rule); padding: 10px 10px 10px 0; text-align: left; overflow-wrap: anywhere; }
+.accounts-table thead th { color: var(--muted); font-weight: 580; }
+.accounts-table tbody th { font-weight: 660; }
+.accounts-table small { display: block; font-weight: 450; }
+.accounts-table small, .accounts-form small { color: var(--muted); }
+.accounts-form h3 { margin: 0; font-size: 1rem; }
+.accounts-form .profile-fields { max-width: 620px; }
+.accounts-form .profile-saved { overflow-wrap: anywhere; }
+
 @media (max-width: 760px) {
   .profile-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
 }

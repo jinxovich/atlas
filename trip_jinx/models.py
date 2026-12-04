@@ -74,6 +74,8 @@ class Account(Base):
     home_city: Mapped[str | None] = mapped_column(String(120))
     travel_preferences: Mapped[str | None] = mapped_column(String(1000))
     passport_country: Mapped[str | None] = mapped_column(String(2))
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Mark(Base):

@@ -10,7 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 
 from .db import Db
 from .models import Account, LoginSession
@@ -75,6 +75,10 @@ def require_account(request: Request, db: Db) -> Account:
 CurrentAccount = Annotated[Account, Depends(require_account)]
 
 
+def is_owner(account: Account, request: Request) -> bool:
+    return account.username == request.app.state.settings.owner_username
+
+
 @router.post("/login")
 def login(payload: Credentials, request: Request, response: Response, db: Db):
     settings = request.app.state.settings
@@ -83,7 +87,7 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
     attempts.check(address)
     account = db.scalar(select(Account).where(Account.username == payload.username))
     account_hash = account.password_hash if account else None
-    if account and account.username == settings.owner_username and account_hash is None:
+    if account and is_owner(account, request) and account_hash is None:
         account_hash = settings.owner_password_hash
     try:
         valid_password = password_hasher.verify(
@@ -109,6 +113,15 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
             expires_at=now + SESSION_LIFETIME,
         )
     )
+    db.execute(
+        update(Account)
+        .where(
+            Account.id == account.id,
+            or_(Account.last_login_at.is_(None), Account.last_login_at < now),
+        )
+        .values(last_login_at=now),
+        execution_options={"synchronize_session": False},
+    )
     db.commit()
     attempts.clear(address)
     response.set_cookie(
@@ -119,12 +132,15 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
         secure=settings.secure_cookie,
         samesite="strict",
     )
-    return {"username": account.username}
+    return session(account, request)
 
 
 @router.get("/session")
-def session(account: CurrentAccount):
-    return {"username": account.username}
+def session(account: CurrentAccount, request: Request):
+    return {
+        "username": account.username,
+        "can_manage_accounts": is_owner(account, request),
+    }
 
 
 @router.post("/logout", status_code=204)

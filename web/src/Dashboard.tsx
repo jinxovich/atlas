@@ -35,7 +35,11 @@ function dateText(date: string | null) {
   return new Intl.DateTimeFormat("ru", options).format(new Date(date.length === 7 ? date + "-01" : date));
 }
 
-export default function Dashboard({ username, onExpired }: { username: string; onExpired: () => void }) {
+export default function Dashboard({ username, canManageAccounts, onExpired }: {
+  username: string;
+  canManageAccounts: boolean;
+  onExpired: () => void;
+}) {
   const [journal, setJournal] = useState(emptyJournal);
   const [view, setView] = useState<AtlasView>("places");
   const [kind, setKind] = useState<Kind | "all">("all");
@@ -344,7 +348,8 @@ export default function Dashboard({ username, onExpired }: { username: string; o
       <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Личный кабинет" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
-          {view === "profile" ? <ProfilePanel username={username} signingOut={pending} notice={notice}
+          {view === "profile" ? <ProfilePanel username={username} canManageAccounts={canManageAccounts}
+            signingOut={pending} notice={notice}
             onSignOut={signOut} onOpenJournal={() => switchView("journal")} onOpenTrips={() => switchView("trips")}
             showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />

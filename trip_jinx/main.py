@@ -4,7 +4,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine, select
 from starlette.middleware.gzip import GZipMiddleware
 
-from . import assistant, auth, entry, flights, journal, profile, trips
+from . import accounts, assistant, auth, entry, flights, journal, profile, trips
 from .config import Settings
 from .db import Db, make_engine
 from .models import Place
@@ -48,6 +48,7 @@ def create_app(
         }
 
     app.include_router(auth.router)
+    app.include_router(accounts.router)
     app.include_router(profile.router)
     app.include_router(journal.router)
     app.include_router(entry.router)
