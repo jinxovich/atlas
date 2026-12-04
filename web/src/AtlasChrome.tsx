@@ -8,7 +8,7 @@ const tabs = [
   { view: "entry", label: "Въезд", Icon: IdCard },
 ] as const;
 
-export type AtlasView = typeof tabs[number]["view"] | "profile";
+export type AtlasView = typeof tabs[number]["view"] | "profile" | "admin";
 
 export function Notice({ children }: { children: string }) {
   return <div className="notice" role="alert"><CircleAlert size={16} /><span>{children}</span></div>;
@@ -35,7 +35,7 @@ export function AtlasHeader({ view, onChange, guest = false, children }: {
 
   const visibleTabs = guest ? tabs.filter(({ view }) => view === "places" || view === "entry") : tabs;
   return <header className="topbar">
-    <nav className="view-switch" aria-label="Разделы атласа" ref={nav} data-current={view !== "profile"}>
+    <nav className="view-switch" aria-label="Разделы атласа" ref={nav} data-current={view !== "profile" && view !== "admin"}>
       {visibleTabs.map(({ view: tab, label, Icon }) => <button key={tab} type="button"
         aria-pressed={view === tab} onClick={() => onChange(tab)}>
         <Icon size={16} /> {label}

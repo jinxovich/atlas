@@ -20,7 +20,7 @@ def upgrade():
         sa.Column("username", sa.String(80), nullable=False, unique=True),
         sa.Column("password_hash", sa.String(256)),
     )
-    username = environ.get("OWNER_USERNAME", "jinx")
+    username = environ.get("OWNER_USERNAME", "owner")
     op.execute(accounts.insert().values(username=username))
     owner_id = sa.select(accounts.c.id).where(accounts.c.username == username)
     for table in SCOPED_TABLES:

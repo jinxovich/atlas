@@ -1,9 +1,10 @@
 import {
   ArrowLeft, CalendarDays, Check, ChevronRight,
   CircleUserRound, Flag, Pencil, Plane,
-  Plus, Search, Trash2, X,
+  Plus, Search, ShieldCheck, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AdminPanel } from "./AdminPanel";
 import { AtlasMap } from "./AtlasMap";
 import { AtlasHeader, Notice, type AtlasView } from "./AtlasChrome";
 import { AssistantPanel } from "./AssistantPanel";
@@ -107,7 +108,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   useEffect(() => {
     const isEntry = view === "entry";
     const search = isEntry ? entryQuery.trim() : query;
-    if (view === "journal" || view === "trips" || view === "profile" || (isEntry && !search)) return;
+    if (view === "journal" || view === "trips" || view === "profile" || view === "admin" || (isEntry && !search)) return;
     const controller = new AbortController();
     setSearchError("");
     setPlaces([]);
@@ -276,6 +277,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   }
 
   function switchView(next: AtlasView) {
+    if (next === "admin" && !canManageAccounts) return;
     setView(next);
     setKind("all");
     setNotice("");
@@ -341,14 +343,18 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   return (
     <main className="dashboard">
       <AtlasHeader view={view} onChange={switchView}>
+        {canManageAccounts && <button type="button" className="profile-button"
+          aria-label="Панель управления" aria-pressed={view === "admin"} title="Панель управления"
+          onClick={() => switchView("admin")}><ShieldCheck size={20} aria-hidden="true" /></button>}
         <button type="button" className="profile-button" aria-label="Профиль" aria-pressed={view === "profile"}
           onClick={() => switchView("profile")}><CircleUserRound size={20} /><span className="owner">{username}</span></button>
       </AtlasHeader>
 
+      {view === "admin" && canManageAccounts ? <AdminPanel username={username} showError={showError} /> :
       <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Личный кабинет" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
-          {view === "profile" ? <ProfilePanel username={username} canManageAccounts={canManageAccounts}
+          {view === "profile" ? <ProfilePanel username={username}
             signingOut={pending} notice={notice}
             onSignOut={signOut} onOpenJournal={() => switchView("journal")} onOpenTrips={() => switchView("trips")}
             showError={showError} passportCountries={passportCountries} passportError={passportError}
@@ -453,7 +459,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
         </aside>
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
           flightSelection={showFlights} entryMode={view === "entry"} entryRules={guide?.rules} />
-      </div>
+      </div>}
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={username}
         selected={selected} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />

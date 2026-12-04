@@ -28,7 +28,7 @@ from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
 from trip_jinx.journal import normalize
 from trip_jinx.main import create_app
-from trip_jinx.models import Account, AssistantTurn, Base, Place
+from trip_jinx.models import Account, AssistantConversation, AssistantTurn, Base, Place
 
 PASSWORD = "temporary-test-password"
 GUEST_PASSWORD = "another-temporary-password"
@@ -60,7 +60,7 @@ def app():
     with Session(engine) as db:
         db.add_all(
             [
-                Account(username=settings.owner_username),
+                Account(username="owner", is_admin=True),
                 Account(
                     username="traveler",
                     password_hash=password_hasher.hash(GUEST_PASSWORD),
@@ -101,7 +101,7 @@ def app():
         engine.dispose()
 
 
-def log_in(client, username="jinx", password=PASSWORD):
+def log_in(client, username="owner", password=PASSWORD):
     return client.post(
         "/api/auth/login", json={"username": username, "password": password}
     )
@@ -725,14 +725,14 @@ def test_access_and_session_revocation(app):
         assert client.get("/api/journal").status_code == 401
         assert (
             client.post(
-                "/api/auth/login", json={"username": "jinx", "password": "wrong"}
+                "/api/auth/login", json={"username": "owner", "password": "wrong"}
             ).status_code
             == 401
         )
         assert log_in(client).status_code == 200
         cookie = client.cookies.get("trip_jinx_session")
         assert client.get("/api/auth/session").json() == {
-            "username": "jinx",
+            "username": "owner",
             "can_manage_accounts": True,
         }
         assert client.post("/api/auth/logout").status_code == 204
@@ -740,7 +740,7 @@ def test_access_and_session_revocation(app):
         assert client.get("/api/journal").status_code == 401
 
 
-@pytest.mark.parametrize("username", ["jinx", "unknown"])
+@pytest.mark.parametrize("username", ["owner", "unknown"])
 def test_login_limit_follows_username_across_addresses(app, monkeypatch, username):
     now = 100.0
     monkeypatch.setattr(auth, "monotonic", lambda: now)
@@ -764,7 +764,7 @@ def test_login_limit_follows_username_across_addresses(app, monkeypatch, usernam
 
         now += 0.5
         assert log_in(client, username, PASSWORD).status_code == (
-            200 if username == "jinx" else 401
+            200 if username == "owner" else 401
         )
 
 
@@ -778,6 +778,83 @@ def test_login_address_limit_survives_success_and_username_changes(app):
         assert log_in(client, "traveler", GUEST_PASSWORD).status_code == 429
 
 
+def test_admin_overview_uses_db_role_and_reports_usage(app):
+    now = datetime.now(UTC)
+    with Session(app.state.engine) as db:
+        owner = db.scalar(sa.select(Account).where(Account.is_admin))
+        db.add(
+            AssistantConversation(account_id=owner.id, id=str(uuid4()), updated_at=now)
+        )
+        for when, metrics in (
+            (
+                now,
+                {
+                    "elapsed_ms": 1900,
+                    "tokens": {
+                        "input_tokens": 40,
+                        "output_tokens": 20,
+                        "total_tokens": 60,
+                    },
+                    "partial_tokens": True,
+                    "tools": [{"name": "find_places", "elapsed_ms": 100}],
+                },
+            ),
+            (now, None),
+            (now - timedelta(days=31), None),
+        ):
+            db.add(
+                AssistantTurn(
+                    account_id=owner.id,
+                    id=str(uuid4()),
+                    created_at=when,
+                    message="Private journal message",
+                    reply={"text": "Private assistant response", "metrics": metrics},
+                )
+            )
+        db.commit()
+
+    endpoint = "/api/admin/overview"
+    with TestClient(app) as admin, TestClient(app) as traveler:
+        assert admin.get(endpoint).status_code == 401
+        assert log_in(traveler, "traveler", GUEST_PASSWORD).status_code == 200
+        assert traveler.get(endpoint).status_code == 403
+        assert log_in(admin).status_code == 200
+        response = admin.get(endpoint)
+        assert response.status_code == 200
+        assert "Private" not in response.text
+        overview = response.json()
+        assert overview["accounts_logged_in_30d"] == 2
+        assert overview["assistant_chats"] == 1
+        assert overview["places"] == {
+            "country": 2,
+            "region": 1,
+            "city": 1,
+            "airport": 1,
+        }
+        assert overview["assistant_30d"] == {
+            "replies": 2,
+            "timed_replies": 1,
+            "average_ms": 1900,
+            "input_tokens": 40,
+            "output_tokens": 20,
+            "replies_with_tokens": 1,
+            "partial_token_replies": 1,
+            "tool_calls": 1,
+        }
+        owner_record = next(
+            row for row in overview["accounts"] if row["username"] == "owner"
+        )
+        assert owner_record["active_sessions"] == 1
+        assert owner_record["assistant_replies"] == 3
+        assert overview["integrations"]["assistant"] is None
+        with Session(app.state.engine) as db:
+            db.execute(sa.update(Account).values(is_admin=False))
+            db.commit()
+        assert admin.get(endpoint).status_code == 403
+        assert admin.get("/api/accounts").status_code == 403
+        assert admin.get("/api/auth/session").json()["can_manage_accounts"] is False
+
+
 def test_owner_can_create_accounts_and_track_successful_logins(app):
     endpoint = "/api/accounts"
     credentials = {"username": "new-traveler", "password": GUEST_PASSWORD}
@@ -788,7 +865,10 @@ def test_owner_can_create_accounts_and_track_successful_logins(app):
         assert traveler.get(endpoint).status_code == 403
         assert traveler.post(endpoint, json=credentials).status_code == 403
 
-        assert log_in(owner).json() == {"username": "jinx", "can_manage_accounts": True}
+        assert log_in(owner).json() == {
+            "username": "owner",
+            "can_manage_accounts": True,
+        }
         assert (
             owner.post(endpoint, json={**credentials, "username": " bad"}).status_code
             == 422
@@ -1545,7 +1625,7 @@ def test_assistant_keeps_multiple_context_places_in_message_history(
 
     monkeypatch.setattr(assistant, "generate", answer)
     with Session(app.state.engine) as db:
-        owner_id = db.scalar(sa.select(Account.id).where(Account.username == "jinx"))
+        owner_id = db.scalar(sa.select(Account.id).where(Account.username == "owner"))
         legacy_place = assistant.PlaceInfo.model_validate(db.get(Place, "city:NYC"))
         db.add(
             AssistantTurn(
@@ -1728,7 +1808,7 @@ def test_itinerary_photos_use_raster_credits_and_are_private(app, monkeypatch):
     place_photos.article_photo.cache_clear()
     turn_id = str(uuid4())
     with Session(app.state.engine) as db:
-        owner = db.scalar(sa.select(Account).where(Account.username == "jinx"))
+        owner = db.scalar(sa.select(Account).where(Account.username == "owner"))
         db.add(
             AssistantTurn(
                 account_id=owner.id,
@@ -1799,7 +1879,7 @@ def test_trips_keep_saved_itineraries_and_status_per_account(app):
         ],
     }
     with Session(app.state.engine) as db:
-        owner = db.scalar(sa.select(Account).where(Account.username == "jinx"))
+        owner = db.scalar(sa.select(Account).where(Account.username == "owner"))
         db.add(
             AssistantTurn(
                 account_id=owner.id,
@@ -1863,5 +1943,5 @@ def test_trips_keep_saved_itineraries_and_status_per_account(app):
     events = client.get("/api/accounts/activity").json()["events"]
     assert [(event["username"], event["action"]) for event in events] == [
         ("traveler", "trip_created"),
-        ("jinx", "trip_created"),
+        ("owner", "trip_created"),
     ]

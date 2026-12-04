@@ -6,7 +6,6 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Settings:
     database_url: str = "sqlite:///./data/trip-jinx.sqlite3"
-    owner_username: str = "jinx"
     owner_password_hash: str = ""
     public_origin: str = ""
     secure_cookie: bool = False
@@ -28,7 +27,6 @@ class Settings:
     def from_environment(cls) -> "Settings":
         return cls(
             database_url=environ.get("DATABASE_URL", cls.database_url),
-            owner_username=environ.get("OWNER_USERNAME", cls.owner_username),
             owner_password_hash=environ.get("OWNER_PASSWORD_HASH", ""),
             public_origin=environ.get("PUBLIC_ORIGIN", "").rstrip("/"),
             secure_cookie=environ.get("COOKIE_SECURE", "false").lower() == "true",

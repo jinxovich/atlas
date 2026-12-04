@@ -48,11 +48,13 @@ if [[ ! -e $root/runtime.env ]]; then
     hash=$(printf '%s' "$password" | runuser -u trip_jinx -- env UV_NO_MANAGED_PYTHON=1 "$uv" \
         run --no-project --with argon2-cffi python3 -c \
         'from argon2 import PasswordHasher; import sys; print(PasswordHasher().hash(sys.stdin.read()))')
-    printf 'OWNER_USERNAME=jinx\nOWNER_PASSWORD_HASH=%s\n' "'$hash'" > "$root/runtime.env"
+    owner_username=${OWNER_USERNAME:-owner}
+    [[ $owner_username =~ ^[a-zA-Z0-9._-]{1,80}$ ]] || { echo "Invalid initial owner username" >&2; exit 2; }
+    printf 'OWNER_USERNAME=%s\nOWNER_PASSWORD_HASH=%s\n' "$owner_username" "'$hash'" > "$root/runtime.env"
     printf 'DATABASE_URL=postgresql+psycopg:///trip_jinx\nPUBLIC_ORIGIN=https://%s\nCOOKIE_SECURE=true\n' "$domain" >> "$root/runtime.env"
     chown root:trip_jinx "$root/runtime.env"
     chmod 0640 "$root/runtime.env"
-    printf 'URL=https://%s\nЛогин=jinx\nПароль=%s\n' "$domain" "$password" > "$root/initial-owner"
+    printf 'URL=https://%s\nЛогин=%s\nПароль=%s\n' "$domain" "$owner_username" "$password" > "$root/initial-owner"
 fi
 
 systemctl daemon-reload

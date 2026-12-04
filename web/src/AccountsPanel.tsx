@@ -2,6 +2,15 @@ import { Copy, RefreshCw, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, RequestError } from "./api";
 
+export interface AccountUsage {
+  username: string;
+  marks: number;
+  visits: number;
+  trips: number;
+  assistant_replies: number;
+  active_sessions: number;
+}
+
 interface AccountSummary {
   username: string;
   created_at: string | null;
@@ -89,8 +98,10 @@ function ActivityPanel({ showError }: {
   </section>;
 }
 
-export function AccountsPanel({ ownerUsername, showError }: {
-  ownerUsername: string;
+export function AccountsPanel({ username, usage, onAccountCreated, showError }: {
+  username: string;
+  usage: Map<string, AccountUsage>;
+  onAccountCreated: () => void;
   showError: (error: unknown, display: (message: string) => void) => void;
 }) {
   const [accounts, setAccounts] = useState<AccountSummary[] | null>(null);
@@ -135,6 +146,7 @@ export function AccountsPanel({ ownerUsername, showError }: {
       form.reset();
       setCredentials({ username: account.username, password, confirmed: true });
       reload();
+      onAccountCreated();
     } catch (failure) {
       if (!(failure instanceof RequestError) || failure.status >= 500) {
         setCredentials({ username, password, confirmed: false });
@@ -168,14 +180,26 @@ export function AccountsPanel({ ownerUsername, showError }: {
     </div>
     {loadError && <p className="notice" role="alert">{loadError}</p>}
     {loading && <p className="empty" role="status">Загружаю пользователей…</p>}
-    {accounts && <table className="accounts-table">
-      <thead><tr><th scope="col">Логин</th><th scope="col">Создан</th><th scope="col">Последний вход</th></tr></thead>
-      <tbody>{accounts.map((account) => <tr key={account.username}>
-        <th scope="row">{account.username}{account.username === ownerUsername && <small>Владелец</small>}</th>
-        <td>{account.created_at ? timestamp(account.created_at) : "Нет данных"}</td>
-        <td>{account.last_login_at ? timestamp(account.last_login_at) : account.created_at ? "Ещё не входил" : "Нет данных"}</td>
-      </tr>)}</tbody>
-    </table>}
+    {accounts && <div className="accounts-table-scroll"><table className="accounts-table accounts-usage-table">
+      <thead><tr>
+        <th scope="col">Логин</th><th scope="col">Создан</th><th scope="col">Последний вход</th>
+        <th scope="col">Отметки</th><th scope="col">Визиты</th><th scope="col">Поездки</th>
+        <th scope="col">Ответы ИИ</th><th scope="col">Сеансы</th>
+      </tr></thead>
+      <tbody>{accounts.map((account) => {
+        const stats = usage.get(account.username);
+        return <tr key={account.username}>
+          <th scope="row">{account.username}{account.username === username && <small>Администратор</small>}</th>
+          <td>{account.created_at ? timestamp(account.created_at) : "Нет данных"}</td>
+          <td>{account.last_login_at ? timestamp(account.last_login_at) : account.created_at ? "Ещё не входил" : "Нет данных"}</td>
+          <td>{stats?.marks ?? "—"}</td>
+          <td>{stats?.visits ?? "—"}</td>
+          <td>{stats?.trips ?? "—"}</td>
+          <td>{stats?.assistant_replies ?? "—"}</td>
+          <td>{stats?.active_sessions ?? "—"}</td>
+        </tr>;
+      })}</tbody>
+    </table></div>}
 
     <form className="visit-form profile-form accounts-form" onSubmit={create} aria-labelledby="create-account-title">
       <h3 id="create-account-title">Новый аккаунт</h3>
