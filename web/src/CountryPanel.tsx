@@ -117,7 +117,7 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
   for (const entry of journal.entries) {
     const { place } = entry;
     if (entry.marked) marked.add(place.id);
-    if (place.kind !== "country" && place.country_id === country.id) counts[place.kind] += 1;
+    if (place.atlas_listed !== false && place.kind !== "country" && place.country_id === country.id) counts[place.kind] += 1;
   }
   const isMarked = marked.has(country.id);
   const isVisited = visited.has(country.id);

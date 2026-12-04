@@ -357,6 +357,13 @@ def test_country_places_list_and_search_only_the_selected_category(app):
                 ),
             ]
         )
+        village = place("city:VILLAGE", "city", "Лейквью", country="country:USA")
+        village.atlas_listed = False
+        air_base = place(
+            "airport:BASE", "airport", "Военная авиабаза", country="country:TUR"
+        )
+        air_base.atlas_listed = False
+        db.add_all([village, air_base])
         db.get(Place, "region:NY").name_local = "Нью-Йорк"
         db.commit()
 
@@ -375,9 +382,26 @@ def test_country_places_list_and_search_only_the_selected_category(app):
         assert second["items"][0]["region_name"] == "Нью-Йорк"
         regions = client.get(usa, params={"kind": "region"}).json()
         assert [item["place"]["id"] for item in regions["items"]] == ["region:NY"]
-        airports = client.get(turkey, params={"kind": "airport", "q": "ist"}).json()
+        airports = client.get(turkey, params={"kind": "airport"}).json()
         assert airports["total"] == 1
         assert [item["place"]["id"] for item in airports["items"]] == ["airport:IST"]
+        assert (
+            client.get(turkey, params={"kind": "airport", "q": "ist"}).json()
+            == airports
+        )
+        assert client.get("/api/places", params={"q": "Лейквью"}).json() == []
+        assert client.get("/api/places", params={"q": "авиабаза"}).json() == []
+        cities = client.get(
+            "/api/places/cities",
+            params={"west": -1, "south": -1, "east": 1, "north": 1},
+        ).json()
+        assert "city:VILLAGE" not in {city["id"] for city in cities}
+        assert client.put("/api/journal/marks/city:VILLAGE").status_code == 204
+        entries = client.get("/api/journal").json()["entries"]
+        assert any(
+            row["place"]["id"] == "city:VILLAGE" and not row["place"]["atlas_listed"]
+            for row in entries
+        )
         assert client.get(usa, params={"kind": "airport", "q": "ist"}).json() == {
             "items": [],
             "total": 0,

@@ -19,7 +19,7 @@ export interface Visit {
 }
 
 export interface JournalEntry {
-  place: Place;
+  place: Place & { atlas_listed?: boolean };
   marked: boolean;
   visits: Visit[];
 }
