@@ -4,21 +4,21 @@
   color: var(--text);
   background: var(--paper);
   font-synthesis: none;
-  --paper: #faf5ef;
+  --paper: #fbfaff;
   --plain: #fff;
-  --ink: #1c1917;
+  --ink: #19151f;
   --text: var(--ink);
-  --muted: #57534e;
-  --rule: #e7e0d8;
-  --control-rule: #c9bfb3;
-  --accent: var(--ink);
-  --accent-strong: #44403c;
-  --wash: #f0e8de;
-  --selection: #fef3c7;
-  --highlight: #eab308;
-  --warning-wash: #fef3c7;
-  --warning-text: #78350f;
-  --shadow: #1c191724;
+  --muted: #595164;
+  --rule: #e2dce9;
+  --control-rule: #cbbfda;
+  --accent: #5e39ad;
+  --accent-strong: #482782;
+  --wash: #f3edfb;
+  --selection: #ece1fa;
+  --highlight: #ffa663;
+  --warning-wash: #fff0e4;
+  --warning-text: #8d401b;
+  --shadow: #19151f24;
   --font-family: Montserrat Variable;
   --font-ui: var(--font-family), system-ui, "Segoe UI", sans-serif;
   --header-height: 64px;
@@ -39,6 +39,11 @@ h1, h2, h3, p { margin: 0; }
 a { color: inherit; }
 
 .topbar {
+  --text: var(--plain);
+  --muted: #d3cadf;
+  --rule: #342b3e;
+  --accent: #d0b5ff;
+  --wash: #30243c;
   height: var(--header-height);
   padding: 0 27px;
   display: grid;
@@ -48,7 +53,7 @@ a { color: inherit; }
   position: relative;
   z-index: 2;
   color: var(--text);
-  background: var(--paper);
+  background: var(--ink);
   border-bottom: 1px solid var(--rule);
 }
 .brand {
@@ -109,7 +114,22 @@ a { color: inherit; }
   height: calc(100dvh - var(--header-height));
   min-height: 505px;
 }
-.workspace.guest-map { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.workspace.guest-map { position: relative; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.guest-country-card {
+  position: absolute;
+  z-index: 1;
+  left: 15px;
+  bottom: 15px;
+  width: min(295px, calc(100% - 65px));
+  padding: 10px 12px 12px;
+  border: 1px solid var(--control-rule);
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: 0 6px 24px var(--shadow);
+}
+.guest-country-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 6px; }
+.guest-country-heading h2 { font-size: 1.12rem; font-weight: 650; overflow-wrap: anywhere; }
+.guest-country-card p { color: var(--muted); font-size: .85rem; }
 .side-panel, .map-card { min-width: 0; min-height: 0; }
 .side-panel { overflow: auto; border-right: 1px solid var(--rule); scrollbar-color: var(--control-rule) transparent; }
 .panel-head { padding: 31px 26px 18px; }
@@ -263,7 +283,7 @@ a { color: inherit; }
 .entry-head .select-field { margin-top: 16px; }
 .entry-browse .search-box { margin-bottom: 16px; }
 .entry-list button { padding-left: 4px; padding-right: 3px; }
-.swatch { width: 10px; height: 10px; border: 1px solid #1c191744; border-radius: 1px; flex: none; }
+.swatch { width: 10px; height: 10px; border: 1px solid #51426066; border-radius: 1px; flex: none; }
 .entry-status { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: .96rem; }
 .entry-reference { color: var(--muted); font-size: .78rem; }
 .place-flights { width: 100%; margin-top: 9px; }
@@ -359,7 +379,7 @@ a { color: inherit; }
 .travel-link { margin-top: 10px; }
 .guide-error { margin: 0 26px 12px; color: var(--warning-text); font-size: .87rem; }
 
-.map-card { position: relative; overflow: hidden; background: var(--paper); }
+.map-card { position: relative; overflow: hidden; background: #f0ebf9; }
 .map-viewport,
 .map-canvas { position: absolute; inset: 0; }
 .map-canvas .maplibregl-canvas:focus { outline: 1px solid var(--accent); outline-offset: -2px; }
@@ -373,7 +393,7 @@ a { color: inherit; }
 .projection { display: flex; top: 15px; left: 15px; }
 .projection button { min-height: 38px; padding: 0 11px; }
 .projection button + button { border-left: 1px solid var(--control-rule); }
-.projection button[aria-pressed="true"] { color: var(--ink); background: var(--highlight); }
+.projection button[aria-pressed="true"] { color: var(--accent-strong); background: var(--selection); }
 .map-navigation { right: 15px; bottom: 43px; display: grid; }
 .map-navigation button { display: grid; place-items: center; width: 39px; height: 39px; background: transparent; border: 0; }
 .map-navigation button + button { border-top: 1px solid var(--control-rule); }
@@ -443,6 +463,7 @@ a { color: inherit; }
   .view-switch button svg, .owner { display: none; }
   .workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
   .workspace.guest-map { --mobile-map-height: calc(100dvh - var(--header-height)); }
+  .guest-country-card { left: 9px; bottom: 34px; }
   .map-card { grid-row: 1; height: var(--mobile-map-height); box-shadow: inset 0 -1px var(--rule); }
   .map-viewport { bottom: auto; height: var(--mobile-map-height); }
   .workspace.show-trips .map-card { height: 0; }

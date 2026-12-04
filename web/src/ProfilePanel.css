@@ -4,8 +4,6 @@
 
 .profile-page {
   --profile-green: #183c33;
-  --profile-wash: #e9f0e9;
-  --profile-surface: #fffdfa;
   width: min(1120px, 100%);
   margin-inline: auto;
   padding: clamp(20px, 4dvh, 48px) clamp(14px, 3vw, 28px) 36px;
@@ -69,8 +67,8 @@
   padding: clamp(17px, 2.8vw, 28px);
   border: 1px solid var(--rule);
   border-radius: 16px;
-  background: var(--profile-surface);
-  box-shadow: 0 2px 6px #1c191708;
+  background: var(--plain);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--ink) 4%, transparent);
 }
 
 .profile-card h2 {
@@ -101,8 +99,6 @@
 .profile-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .profile-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .profile-actions .primary {
-  --accent: var(--profile-green);
-  --accent-strong: #255347;
   border-radius: 8px;
   padding-inline: 16px;
 }
@@ -122,7 +118,7 @@
   background: transparent;
   text-align: left;
 }
-.profile-shortcut:hover { background: var(--profile-wash); }
+.profile-shortcut:hover { background: var(--wash); }
 .profile-shortcut strong, .profile-shortcut small { display: block; }
 .profile-shortcut strong { font-size: .91rem; font-weight: 660; }
 .profile-shortcut small { color: var(--muted); font-size: .76rem; }
@@ -132,10 +128,10 @@
   width: 38px;
   height: 38px;
   border-radius: 9px;
-  background: var(--profile-wash);
-  color: var(--profile-green);
+  background: var(--wash);
+  color: var(--accent);
 }
-.profile-shortcut > svg { color: var(--profile-green); }
+.profile-shortcut > svg { color: var(--accent); }
 .profile-session { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--rule); }
 .profile-session .light-button { justify-content: flex-start; text-align: left; min-height: 44px; }
 

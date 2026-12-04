@@ -1,4 +1,4 @@
-import { LogIn } from "lucide-react";
+import { ArrowUpRight, LogIn, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AtlasHeader, type AtlasView } from "./AtlasChrome";
 import { AtlasMap } from "./AtlasMap";
@@ -28,16 +28,17 @@ export default function GuestAtlas({ onLogin }: { onLogin: () => void }) {
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLElement>(null);
   const entryOpen = view === "entry";
+  const needsGuide = entryOpen || selectedId !== null;
 
   useEffect(() => {
-    if (!entryOpen || data) return;
+    if (!needsGuide || data) return;
     const controller = new AbortController();
     setError("");
     api<GuestEntryGuide>("/entry/guest", { signal: controller.signal, credentials: "omit" })
       .then((guide) => { if (!controller.signal.aborted) setData(guide); })
       .catch(() => { if (!controller.signal.aborted) setError("Не удалось загрузить условия въезда."); });
     return () => controller.abort();
-  }, [entryOpen, data, retry]);
+  }, [needsGuide, data, retry]);
 
   const destinations = useMemo(() => {
     const places = new Map(data?.countries.map((place) => [place.id, place]));
@@ -47,11 +48,11 @@ export default function GuestAtlas({ onLogin }: { onLogin: () => void }) {
   const selected = selectedId ? destinations.get(selectedId) ?? null : null;
 
   useEffect(() => {
-    if (!selected) return;
+    if (!entryOpen || !selected) return;
     if (window.matchMedia("(max-width: 760px)").matches) {
       panel.current?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     } else panel.current?.scrollTo(0, 0);
-  }, [selected]);
+  }, [entryOpen, selected]);
 
   const guide = !data || passport === data.passport ? data : {
     passport, checked_on: null, reference_on: null, rules: noEntryRules, travel_centre: data.travel_centre,
@@ -69,11 +70,6 @@ export default function GuestAtlas({ onLogin }: { onLogin: () => void }) {
     window.scrollTo(0, 0);
   }
 
-  function pick(id: string) {
-    setSelectedId(id);
-    setView("entry");
-  }
-
   return <main className="dashboard">
     <AtlasHeader guest view={view} onChange={changeView}>
       <button type="button" className="profile-button" onClick={onLogin}><LogIn size={17} /> Войти</button>
@@ -83,10 +79,24 @@ export default function GuestAtlas({ onLogin }: { onLogin: () => void }) {
         <EntryPanel passport={passport} profilePassport={false} onPassport={setPassport}
           passportCountries={data?.passports ?? null}
           guide={guide} guideError={error} onRetry={() => setRetry((version) => version + 1)}
-          selected={selected} onChoose={(place) => pick(place.id)} onBack={() => setSelectedId(null)}
+          selected={selected} onChoose={(place) => setSelectedId(place.id)} onBack={() => setSelectedId(null)}
           query={query} onQuery={setQuery} results={results} searching={!data && !error} />
       </aside>}
-      <AtlasMap selected={selected} onPick={pick} entryMode={entryOpen} entryRules={guide?.rules} />
+      <AtlasMap selected={selected} onPick={setSelectedId} entryMode={entryOpen} entryRules={guide?.rules} />
+      {!entryOpen && selectedId && <section key={selectedId} className="guest-country-card" aria-label="Страна на карте">
+        <div className="guest-country-heading">
+          <h2>{selected ? placeName(selected) : "Страна на карте"}</h2>
+          <button type="button" className="icon-button" aria-label="Закрыть карточку страны" onClick={() => setSelectedId(null)}>
+            <X size={17} />
+          </button>
+        </div>
+        {selected ? <button type="button" className="secondary" onClick={() => setView("entry")}>
+          Условия въезда <ArrowUpRight size={16} />
+        </button> : error ? <div>
+          <p role="alert">Не удалось загрузить страну.</p>
+          <button type="button" className="light-button" onClick={() => setRetry((version) => version + 1)}>Повторить</button>
+        </div> : <p role="status">{data ? "Страны нет в каталоге." : "Загружаю страну…"}</p>}
+      </section>}
     </div>
   </main>;
 }
