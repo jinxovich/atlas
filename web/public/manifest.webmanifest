@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Trip Jinx",
-  "short_name": "Trip Jinx",
+  "name": "Атлас путешествий",
+  "short_name": "Атлас",
   "description": "Личный атлас путешествий",
   "lang": "ru",
   "start_url": "/",

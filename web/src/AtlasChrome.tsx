@@ -1,4 +1,4 @@
-import { CalendarDays, CircleAlert, Compass, Earth, IdCard, Luggage } from "lucide-react";
+import { CalendarDays, CircleAlert, Earth, IdCard, Luggage } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 const tabs = [
@@ -9,10 +9,6 @@ const tabs = [
 ] as const;
 
 export type AtlasView = typeof tabs[number]["view"] | "profile";
-
-export function Brand() {
-  return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
-}
 
 export function Notice({ children }: { children: string }) {
   return <div className="notice" role="alert"><CircleAlert size={16} /><span>{children}</span></div>;
@@ -39,7 +35,6 @@ export function AtlasHeader({ view, onChange, guest = false, children }: {
 
   const visibleTabs = guest ? tabs.filter(({ view }) => view === "places" || view === "entry") : tabs;
   return <header className="topbar">
-    <Brand />
     <nav className="view-switch" aria-label="Разделы атласа" ref={nav} data-current={view !== "profile"}>
       {visibleTabs.map(({ view: tab, label, Icon }) => <button key={tab} type="button"
         aria-pressed={view === tab} onClick={() => onChange(tab)}>

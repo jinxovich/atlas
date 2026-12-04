@@ -365,7 +365,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
               results={places} searching={loading} searchError={searchError} />
           </> : <>
           {!countryOpen && <div className="panel-head">
-            <h1>{view === "journal" ? "Журнал" : "Мой атлас"}</h1>
+            {view === "journal" && <h1>Журнал</h1>}
             <div className="stats" aria-label="Посещённые места">
               {allKinds.map((category) => (
                 <button className="stat" key={category}
