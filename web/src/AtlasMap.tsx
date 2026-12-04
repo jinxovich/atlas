@@ -26,17 +26,17 @@ const CITY_ZOOM = 2.7;
 const GLOBE_BLEND = "globe-blend";
 const ENTRY_FADE_MS = 280;
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
-const visitedLand = entryStyles.free.color;
-const selectedStroke = "#926700";
+const visitedLand = "#ad91dc";
+const selectedStroke = "#ae5222";
 const journalLand: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "#f4ce58",
+  ["boolean", ["feature-state", "selected"], false], "#ffdabd",
   ["boolean", ["feature-state", "visited"], false], visitedLand,
-  entryStyles.unknown.color,
+  "#fcfaff",
 ];
 const journalRegions: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "rgba(234, 179, 8, .60)",
-  ["boolean", ["feature-state", "visited"], false], "rgba(33, 95, 64, .58)",
-  "rgba(87, 83, 78, .06)",
+  ["boolean", ["feature-state", "selected"], false], "rgba(238, 153, 93, .60)",
+  ["boolean", ["feature-state", "visited"], false], "rgba(117, 69, 183, .58)",
+  "rgba(109, 91, 134, .06)",
 ];
 
 function entryLand(fallback: string): ExpressionSpecification {
@@ -113,9 +113,9 @@ const style: StyleSpecification = {
     0, "mercator", 1, "vertical-perspective",
   ] },
   sky: {
-    "sky-color": "#faf5ef",
-    "horizon-color": "#e7e0d8",
-    "fog-color": "#f5ede3",
+    "sky-color": "#f0ebf9",
+    "horizon-color": "#e5dcf4",
+    "fog-color": "#f5f0fc",
     "atmosphere-blend": 0.1,
   },
   sources: {
@@ -127,9 +127,9 @@ const style: StyleSpecification = {
     selection: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
-    { id: "ocean", type: "background", paint: { "background-color": "#d8d8d8" } },
+    { id: "ocean", type: "background", paint: { "background-color": "#e0d6f2" } },
     { id: "ocean-grid", type: "line", source: "grid",
-      paint: { "line-width": 0.7, "line-color": "#a8a29e", "line-opacity": 0.22 } },
+      paint: { "line-width": 0.7, "line-color": "#6e5697", "line-opacity": 0.25 } },
     {
       id: "countries-fill", type: "fill", source: "countries",
       paint: {
@@ -140,7 +140,7 @@ const style: StyleSpecification = {
       paint: { "fill-color": entryLand(entryStyles.unknown.color), "fill-opacity": 0 } },
     {
       id: "country-lines", type: "line", source: "countries",
-      paint: { "line-color": "#57534e", "line-opacity": 0.53,
+      paint: { "line-color": "#5c4d71", "line-opacity": 0.65,
         "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.6, 5, 1.1] },
     },
     {
@@ -150,14 +150,14 @@ const style: StyleSpecification = {
     { id: "entry-regions", type: "fill", source: "regions", minzoom: 3.7,
       paint: { "fill-color": entryLand("transparent"), "fill-opacity": 0 } },
     { id: "region-lines", type: "line", source: "regions", minzoom: 3.7,
-      paint: { "line-color": "#57534e", "line-opacity": 0.43, "line-width": 0.6 } },
+      paint: { "line-color": "#6d5b86", "line-opacity": 0.43, "line-width": 0.6 } },
     { id: "country-selected", type: "line", source: "countries",
       paint: { "line-color": selectedStroke, "line-width": 2,
         "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 1, 0] } },
     {
       id: "catalog-city-dots", type: "circle", source: "catalog-cities", minzoom: CITY_ZOOM,
       paint: {
-        "circle-color": "#57534e",
+        "circle-color": "#5d4978",
         "circle-radius": ["interpolate", ["linear"], ["zoom"], CITY_ZOOM, 1.8, 8, 3.1],
         "circle-stroke-color": "#fff",
         "circle-stroke-width": 0.65,
@@ -175,13 +175,13 @@ const style: StyleSpecification = {
         "text-padding": 4,
         "text-max-width": 14,
       },
-      paint: { "text-color": "#1c1917", "text-halo-color": "#fff", "text-halo-width": 1.25 },
+      paint: { "text-color": "#271c36", "text-halo-color": "#fff", "text-halo-width": 1.25 },
     },
     {
       id: "places-points", type: "circle", source: "points",
       paint: {
         "circle-radius": 4.5,
-        "circle-color": ["case", ["==", ["get", "kind"], "airport"], "#1c1917", visitedLand],
+        "circle-color": ["case", ["==", ["get", "kind"], "airport"], "#382257", "#6c45b1"],
         "circle-stroke-color": "#fff",
         "circle-stroke-width": 1.5,
       },

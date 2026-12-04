@@ -9,7 +9,7 @@ export const entryStyles = {
   arrival: { label: "Виза по прибытии", color: "#3a7fc1", reference: "#548fc8" },
   authorization: { label: "Электронное разрешение", color: "#7c6bb5", reference: "#8e80c0" },
   domestic: { label: "Внутренняя поездка", color: "#6898ba", reference: "#7fa6c3" },
-  unknown: { label: "Требует проверки", color: "#f5ede3", reference: "#f5ede3" },
+  unknown: { label: "Требует проверки", color: "#fcfaff", reference: "#fcfaff" },
 };
 
 export type EntryMode = Exclude<keyof typeof entryStyles, "unknown">;
