@@ -10,7 +10,7 @@ import { AssistantPanel } from "./AssistantPanel";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
-import type { DestinationRule, EntryGuide, PassportCountry } from "./entry";
+import type { EntryGuide, PassportCountry } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 import { scrollBehavior, useContentEntrance } from "./motion";
 import { kinds, PlaceIcon } from "./PlaceIcon";
@@ -23,7 +23,6 @@ interface Owner {
 }
 
 const allKinds = Object.keys(kinds) as Kind[];
-const noEntryRules: DestinationRule[] = [];
 
 function Brand() {
   return <div className="brand"><span className="brand-mark"><Compass size={22} /></span><span>Trip Jinx</span></div>;
@@ -332,7 +331,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
       }
       setAssistantOpen(false);
       sidePanel.current?.scrollTo(0, 0);
-      if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo(0, 0);
+      if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
     }
   }
 
@@ -508,7 +507,7 @@ function Dashboard({ owner, onExpired }: { owner: Owner; onExpired: () => void }
           </div>
         </aside>
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
-          flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
+          flightSelection={showFlights} entryMode={view === "entry"} entryRules={guide?.rules} />
       </div>
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={owner.username}

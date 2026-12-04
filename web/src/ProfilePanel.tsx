@@ -2,7 +2,8 @@ import { AlertCircle, Check, LoaderCircle, LogOut } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import type { PassportCountry } from "./entry";
-import { PassportOptions } from "./PassportOptions";
+import { passportOptions } from "./passportOptions";
+import { SelectField } from "./SelectField";
 
 interface Profile {
   display_name: string | null;
@@ -75,13 +76,9 @@ export function ProfilePanel({ username, signingOut, notice, onSignOut, showErro
         <label>Город вылета
           <input value={profile.home_city ?? ""} maxLength={120} disabled={saving} placeholder="Например, Казань" onChange={(event) => change("home_city", event.target.value)} />
         </label>
-        <label>Страна паспорта
-          <select value={profile.passport_country ?? ""} disabled={saving || !passportCountries}
-            onChange={(event) => change("passport_country", event.target.value)}>
-            <option value="">Не указана</option>
-            <PassportOptions countries={passportCountries} value={profile.passport_country ?? ""} />
-          </select>
-        </label>
+        <SelectField label="Страна паспорта" value={profile.passport_country ?? ""} searchable
+          options={passportOptions(passportCountries, profile.passport_country ?? "", "Не указана")}
+          disabled={saving || !passportCountries} onChange={(value) => change("passport_country", value)} />
         {passportError && <div>
           <p className="notice" role="alert">{passportError}</p>
           <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>

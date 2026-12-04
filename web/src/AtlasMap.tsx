@@ -20,34 +20,32 @@ setWorkerUrl(workerUrl);
 
 const HOME: [number, number] = [24, 28];
 const HOME_ZOOM = 1.52;
-const POINT_LAYERS = ["places-points", "catalog-city-labels", "catalog-city-dots"];
+const CITY_LAYERS = ["selected-point", "catalog-city-labels", "catalog-city-dots"];
+const POINT_LAYERS = [...CITY_LAYERS, "places-points"];
 const CITY_ZOOM = 2.7;
 const GLOBE_BLEND = "globe-blend";
+const ENTRY_FADE_MS = 280;
 const EMPTY_POINTS: FeatureCollection = { type: "FeatureCollection", features: [] };
-const visitedLand = "#ad91dc";
-const selectedStroke = "#ae5222";
+const visitedLand = entryStyles.free.color;
+const selectedStroke = "#926700";
 const journalLand: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "#ffdabd",
+  ["boolean", ["feature-state", "selected"], false], "#f4ce58",
   ["boolean", ["feature-state", "visited"], false], visitedLand,
-  "#fcfaff",
+  entryStyles.unknown.color,
 ];
 const journalRegions: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], "#ee995d",
-  ["boolean", ["feature-state", "visited"], false], "#7545b7",
-  "#6d5b86",
-];
-const journalRegionOpacity: ExpressionSpecification = ["case",
-  ["boolean", ["feature-state", "selected"], false], 0.60,
-  ["boolean", ["feature-state", "visited"], false], 0.58,
-  0.06,
+  ["boolean", ["feature-state", "selected"], false], "rgba(234, 179, 8, .60)",
+  ["boolean", ["feature-state", "visited"], false], "rgba(33, 95, 64, .58)",
+  "rgba(87, 83, 78, .06)",
 ];
 
-function entryLand(rules: DestinationRule[]): string | ExpressionSpecification {
-  const [first, ...others] = rules;
-  return first ? [
-    "match", ["get", "place_id"], first.country_id, entryColor(first),
-    ...others.flatMap((rule) => [rule.country_id, entryColor(rule)]), entryStyles.unknown.color,
-  ] : entryStyles.unknown.color;
+function entryLand(fallback: string): ExpressionSpecification {
+  return ["to-color", ["feature-state", "entryColor"], fallback];
+}
+
+function setPlaceState(map: MapLibre, id: string, state: object) {
+  const source = id.startsWith("country:") ? "countries" : id.startsWith("region:") ? "regions" : null;
+  if (source) map.setFeatureState({ source, id }, state);
 }
 
 function homeZoom(width: number) {
@@ -60,12 +58,12 @@ function updateProjection(map: MapLibre, blend: number) {
   map.setGlobalStateProperty(GLOBE_BLEND, blend * zoomBlend);
 }
 
-function placePoints(places: Place[], selectedId?: string): FeatureCollection<Point> {
+function placePoints(places: Place[]): FeatureCollection<Point> {
   return {
     type: "FeatureCollection",
     features: places.map((place, rank) => ({
       type: "Feature", id: place.id,
-      properties: { place_id: place.id, kind: place.kind, name: placeName(place), rank, selected: place.id === selectedId },
+      properties: { place_id: place.id, kind: place.kind, name: placeName(place), rank },
       geometry: { type: "Point", coordinates: [place.longitude, place.latitude] },
     })),
   };
@@ -115,9 +113,9 @@ const style: StyleSpecification = {
     0, "mercator", 1, "vertical-perspective",
   ] },
   sky: {
-    "sky-color": "#f0ebf9",
-    "horizon-color": "#e5dcf4",
-    "fog-color": "#f5f0fc",
+    "sky-color": "#faf5ef",
+    "horizon-color": "#e7e0d8",
+    "fog-color": "#f5ede3",
     "atmosphere-blend": 0.1,
   },
   sources: {
@@ -126,38 +124,40 @@ const style: StyleSpecification = {
     regions: { type: "geojson", data: "/geo/regions.geojson", tolerance: 1.2, promoteId: "place_id" },
     "catalog-cities": { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
     points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
+    selection: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
-    { id: "ocean", type: "background", paint: { "background-color": "#e0d6f2" } },
+    { id: "ocean", type: "background", paint: { "background-color": "#d8d8d8" } },
     { id: "ocean-grid", type: "line", source: "grid",
-      paint: { "line-width": 0.7, "line-color": "#6e5697", "line-opacity": 0.25 } },
+      paint: { "line-width": 0.7, "line-color": "#a8a29e", "line-opacity": 0.22 } },
     {
       id: "countries-fill", type: "fill", source: "countries",
       paint: {
         "fill-color": journalLand,
       },
     },
+    { id: "entry-countries", type: "fill", source: "countries",
+      paint: { "fill-color": entryLand(entryStyles.unknown.color), "fill-opacity": 0 } },
     {
       id: "country-lines", type: "line", source: "countries",
-      paint: { "line-color": "#5c4d71", "line-opacity": 0.65,
+      paint: { "line-color": "#57534e", "line-opacity": 0.53,
         "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.6, 5, 1.1] },
     },
     {
       id: "regions-fill", type: "fill", source: "regions", minzoom: 3.7,
-      paint: {
-        "fill-color": journalRegions,
-        "fill-opacity": journalRegionOpacity,
-      },
+      paint: { "fill-color": journalRegions },
     },
+    { id: "entry-regions", type: "fill", source: "regions", minzoom: 3.7,
+      paint: { "fill-color": entryLand("transparent"), "fill-opacity": 0 } },
     { id: "region-lines", type: "line", source: "regions", minzoom: 3.7,
-      paint: { "line-color": "#6d5b86", "line-opacity": 0.43, "line-width": 0.6 } },
+      paint: { "line-color": "#57534e", "line-opacity": 0.43, "line-width": 0.6 } },
     { id: "country-selected", type: "line", source: "countries",
       paint: { "line-color": selectedStroke, "line-width": 2,
         "line-opacity": ["case", ["boolean", ["feature-state", "selected"], false], 1, 0] } },
     {
       id: "catalog-city-dots", type: "circle", source: "catalog-cities", minzoom: CITY_ZOOM,
       paint: {
-        "circle-color": "#5d4978",
+        "circle-color": "#57534e",
         "circle-radius": ["interpolate", ["linear"], ["zoom"], CITY_ZOOM, 1.8, 8, 3.1],
         "circle-stroke-color": "#fff",
         "circle-stroke-width": 0.65,
@@ -175,18 +175,19 @@ const style: StyleSpecification = {
         "text-padding": 4,
         "text-max-width": 14,
       },
-      paint: { "text-color": "#271c36", "text-halo-color": "#fff", "text-halo-width": 1.25 },
+      paint: { "text-color": "#1c1917", "text-halo-color": "#fff", "text-halo-width": 1.25 },
     },
     {
       id: "places-points", type: "circle", source: "points",
       paint: {
-        "circle-radius": ["case", ["get", "selected"], 7, 4.5],
-        "circle-color": ["case", ["get", "selected"], selectedStroke,
-          ["==", ["get", "kind"], "airport"], "#382257", "#6c45b1"],
+        "circle-radius": 4.5,
+        "circle-color": ["case", ["==", ["get", "kind"], "airport"], "#1c1917", visitedLand],
         "circle-stroke-color": "#fff",
         "circle-stroke-width": 1.5,
       },
     },
+    { id: "selected-point", type: "circle", source: "selection",
+      paint: { "circle-radius": 7, "circle-color": selectedStroke, "circle-stroke-width": 1.5, "circle-stroke-color": "#fff" } },
   ],
 };
 
@@ -195,16 +196,20 @@ interface Props {
   selected: Place | null;
   onPick: (id: string) => void;
   flightSelection: boolean;
+  entryMode: boolean;
   entryRules?: DestinationRule[];
 }
 
-export function AtlasMap({ journal, selected, onPick, flightSelection, entryRules }: Props) {
+export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode, entryRules }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
-  const entryMode = entryRules !== undefined;
-  const regionSelection = useRef(false);
+  const selectionMode = useRef({ entryMode, flightSelection });
+  const entryTerritories = useRef(new Set<string>());
   const painted = useRef<string[]>([]);
+  const entryColors = useRef(new Map<string, string>());
+  const entryVisible = useRef(false);
+  const fadedAt = useRef(0);
   const previous = useRef<Place | null>(null);
   const globeBlend = useRef(1);
   const [ready, setReady] = useState(false);
@@ -212,7 +217,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   const [mapError, setMapError] = useState("");
   const [cityError, setCityError] = useState(false);
   select.current = onPick;
-  regionSelection.current = !flightSelection && (!entryMode || entryRules.some(({ country }) => country.kind === "region"));
+  selectionMode.current = { entryMode, flightSelection };
 
   useEffect(() => {
     if (!container.current) return;
@@ -237,7 +242,8 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       closeOnClick: false, closeButton: false, offset: 12, className: "atlas-tooltip", focusAfterOpen: false,
     });
     const featureAt = (point: MapMouseEvent["point"], padding = 0) => {
-      const markers = POINT_LAYERS.filter((layer) => current.getLayer(layer));
+      const { entryMode, flightSelection } = selectionMode.current;
+      const markers = (entryMode ? CITY_LAYERS : POINT_LAYERS).filter((layer) => current.getLayer(layer));
       const marker = markers.length && current.queryRenderedFeatures(point, { layers: markers })[0];
       if (marker) return marker;
       if (padding) {
@@ -248,9 +254,12 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
         const nearby = dots.length && current.queryRenderedFeatures(area, { layers: dots })[0];
         if (nearby) return nearby;
       }
-      const boundaries = (regionSelection.current ? ["regions-fill", "countries-fill"] : ["countries-fill"])
+      const allowRegions = !flightSelection && (!entryMode || entryTerritories.current.size > 0);
+      const boundaries = (allowRegions ? ["regions-fill", "countries-fill"] : ["countries-fill"])
         .filter((layer) => current.getLayer(layer));
-      return boundaries.length ? current.queryRenderedFeatures(point, { layers: boundaries })[0] : undefined;
+      if (!boundaries.length) return undefined;
+      return current.queryRenderedFeatures(point, { layers: boundaries }).find(({ layer, id }) =>
+        !entryMode || layer.id === "countries-fill" || entryTerritories.current.has(String(id)));
     };
     current.on("click", (event) => {
       const feature = featureAt(event.point, 6);
@@ -272,6 +281,10 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       current.remove();
       map.current = null;
       painted.current = [];
+      entryColors.current.clear();
+      entryVisible.current = false;
+      fadedAt.current = 0;
+      entryTerritories.current.clear();
       previous.current = null;
       globeBlend.current = 1;
     };
@@ -336,42 +349,76 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   useEffect(() => {
     const current = map.current;
     if (!ready || !current) return;
-    const territories = entryRules?.filter(({ country }) => country.kind === "region") ?? [];
-    current.setPaintProperty("countries-fill", "fill-color", entryRules
-      ? entryLand(entryRules.filter(({ country }) => country.kind === "country")) : journalLand);
-    current.setLayoutProperty("region-lines", "visibility", entryMode ? "none" : "visible");
-    current.setLayoutProperty("regions-fill", "visibility", entryMode && !territories.length ? "none" : "visible");
-    current.setFilter("regions-fill", territories.length
-      ? ["in", ["get", "place_id"], ["literal", territories.map(({ country_id }) => country_id)]] : undefined);
-    current.setPaintProperty("regions-fill", "fill-color", entryMode ? entryLand(territories) : journalRegions);
-    current.setPaintProperty("regions-fill", "fill-opacity", entryMode ? 1 : journalRegionOpacity);
-  }, [entryMode, entryRules, ready]);
-
-  useEffect(() => {
-    if (ready && entryMode && container.current && map.current) {
-      map.current.flyTo({ center: HOME, zoom: homeZoom(container.current.clientWidth), duration: 650 });
+    const duration = prefersReducedMotion() ? 0 : ENTRY_FADE_MS;
+    const opacity = (layer: string, property: "fill-opacity" | "line-opacity" | "circle-opacity" | "circle-stroke-opacity", value: number) => {
+      current.setPaintProperty(layer, `${property}-transition`, { duration, delay: 0 });
+      current.setPaintProperty(layer, property, value);
+    };
+    const showEntry = (visible: boolean) => {
+      opacity("entry-countries", "fill-opacity", visible ? 1 : 0);
+      opacity("entry-regions", "fill-opacity", visible ? 1 : 0);
+      entryVisible.current = visible;
+    };
+    opacity("regions-fill", "fill-opacity", entryMode ? 0 : 1);
+    opacity("region-lines", "line-opacity", entryMode ? 0 : 0.43);
+    opacity("places-points", "circle-opacity", entryMode ? 0 : 1);
+    opacity("places-points", "circle-stroke-opacity", entryMode ? 0 : 1);
+    if (!entryMode || !entryRules) {
+      entryTerritories.current.clear();
+      if (entryVisible.current) {
+        fadedAt.current = performance.now() + duration;
+        showEntry(false);
+      }
+      return;
     }
-  }, [entryMode, ready]);
+
+    const colors = new Map(entryRules.map((rule) => [rule.country_id, entryColor(rule)]));
+    const changed = colors.size !== entryColors.current.size
+      || [...colors].some(([id, color]) => entryColors.current.get(id) !== color);
+    const paintEntry = () => {
+      if (changed) {
+        for (const id of entryColors.current.keys()) {
+          if (!colors.has(id)) setPlaceState(current, id, { entryColor: null });
+        }
+        for (const [id, color] of colors) {
+          if (entryColors.current.get(id) !== color) setPlaceState(current, id, { entryColor: color });
+        }
+        entryColors.current = colors;
+      }
+      entryTerritories.current = new Set(entryRules.filter(({ country }) => country.kind === "region")
+        .map(({ country_id }) => country_id));
+      showEntry(true);
+    };
+    // Keep the previous colors on the overlay until it finishes fading out.
+    const wait = changed && duration ? fadedAt.current - performance.now() : 0;
+    if (wait <= 0) {
+      paintEntry();
+      return;
+    }
+    const timer = window.setTimeout(paintEntry, wait);
+    return () => window.clearTimeout(timer);
+  }, [entryMode, entryRules, ready]);
 
   useEffect(() => {
     const current = map.current;
     if (!ready || !current) return;
-    const setState = (id: string, state: object) => {
-      const source = id.startsWith("country:") ? "countries" : id.startsWith("region:") ? "regions" : "";
-      if (source) current.setFeatureState({ source, id }, state);
-    };
+    const wasVisited = new Set(painted.current);
     const next = new Set(journal.visited_ids);
-    for (const id of painted.current) if (!next.has(id)) setState(id, { visited: false });
-    for (const id of next) setState(id, { visited: true });
+    for (const id of wasVisited) if (!next.has(id)) setPlaceState(current, id, { visited: false });
+    for (const id of next) if (!wasVisited.has(id)) setPlaceState(current, id, { visited: true });
     painted.current = journal.visited_ids;
-    if (previous.current) setState(previous.current.id, { selected: false });
-    if (selected) setState(selected.id, { selected: true });
-    previous.current = selected;
+    const points = journal.entries.map(({ place }) => place).filter(({ kind }) => kind === "city" || kind === "airport");
+    current.getSource<GeoJSONSource>("points")?.setData(placePoints(points));
+  }, [journal, ready]);
 
-    const places = entryMode ? [] : journal.entries.map((entry) => entry.place);
-    if (selected && !places.some((place) => place.id === selected.id)) places.push(selected);
-    const points = places.filter(({ kind }) => kind === "city" || (!entryMode && kind === "airport"));
-    current.getSource<GeoJSONSource>("points")?.setData(placePoints(points, selected?.id));
+  useEffect(() => {
+    const current = map.current;
+    if (!ready || !current) return;
+    if (previous.current) setPlaceState(current, previous.current.id, { selected: false });
+    if (selected) setPlaceState(current, selected.id, { selected: true });
+    previous.current = selected;
+    const marker = selected?.kind === "city" || (!entryMode && selected?.kind === "airport");
+    current.getSource<GeoJSONSource>("selection")?.setData(marker ? placePoints([selected]) : EMPTY_POINTS);
   }, [journal, selected, entryMode, ready]);
 
   useEffect(() => {
@@ -389,36 +436,39 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
 
   return (
     <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : "Карта посещений"}>
-      <div ref={container} className="map-canvas" />
-      <div className="projection" role="group" aria-label="Проекция карты">
-        <button type="button" aria-pressed={projection === "mercator"} onClick={() => setProjection("mercator")}>
-          <MapIcon size={16} /> 2D
-        </button>
-        <button type="button" aria-pressed={projection === "globe"} onClick={() => setProjection("globe")}>
-          <Earth size={16} /> Глобус
-        </button>
-      </div>
-      {mapError && <div className="map-message" role="status">{mapError}</div>}
-      {!ready && !mapError && <div className="map-message" role="status">Открываю карту…</div>}
-      {cityError && !mapError && <div className="map-message" role="status">Не удалось загрузить города. Поиск доступен в списке.</div>}
-      <div className="map-navigation" role="group" aria-label="Управление картой">
-        <button type="button" aria-label="Приблизить" onClick={() => map.current?.zoomIn()}><Plus size={19} /></button>
-        <button type="button" aria-label="Отдалить" onClick={() => map.current?.zoomOut()}><Minus size={19} /></button>
-        <button type="button" aria-label="Весь мир" onClick={() => {
-          if (container.current) map.current?.flyTo({ center: HOME, zoom: homeZoom(container.current.clientWidth) });
-        }}><LocateFixed size={18} /></button>
-      </div>
-      <ul className="map-key" aria-label="Условные обозначения">
-        {(entryMode ? keys : [{ label: "Посещено", color: visitedLand }]).map(({ label, color }) =>
-          <li key={label}><span className="swatch" style={{ backgroundColor: color }} />{label}</li>)}
-        {entryRules?.some(({ verified }) => !verified) && <li>Справочные данные светлее</li>}
-      </ul>
-      <div className="map-credits">
-        <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>
-        <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
-        {!entryMode && <>
+      <div className="map-viewport">
+        <div ref={container} className="map-canvas" />
+        <div className="projection" role="group" aria-label="Проекция карты">
+          <button type="button" aria-pressed={projection === "mercator"} onClick={() => setProjection("mercator")}>
+            <MapIcon size={16} /> 2D
+          </button>
+          <button type="button" aria-pressed={projection === "globe"} onClick={() => setProjection("globe")}>
+            <Earth size={16} /> Глобус
+          </button>
+        </div>
+        {mapError && <div className="map-message" role="status">{mapError}</div>}
+        {!ready && !mapError && <div className="map-message" role="status">Открываю карту…</div>}
+        {cityError && !mapError && <div className="map-message" role="status">Не удалось загрузить города. Поиск доступен в списке.</div>}
+        <div className="map-navigation" role="group" aria-label="Управление картой">
+          <button type="button" aria-label="Приблизить" onClick={() => map.current?.zoomIn()}><Plus size={19} /></button>
+          <button type="button" aria-label="Отдалить" onClick={() => map.current?.zoomOut()}><Minus size={19} /></button>
+          <button type="button" aria-label="Весь мир" onClick={() => {
+            if (container.current) map.current?.flyTo({ center: HOME, zoom: homeZoom(container.current.clientWidth) });
+          }}><LocateFixed size={18} /></button>
+        </div>
+        <ul className="map-key" aria-label="Условные обозначения" aria-hidden={entryMode}>
+          <li><span className="swatch" style={{ backgroundColor: visitedLand }} />Посещено</li>
+        </ul>
+        <ul className="map-key" aria-label="Условные обозначения" aria-hidden={!entryMode}>
+          {keys.map(({ label, color }) =>
+            <li key={label}><span className="swatch" style={{ backgroundColor: color }} />{label}</li>)}
+          {entryRules?.some(({ verified }) => !verified) && <li>Справочные данные светлее</li>}
+        </ul>
+        <div className="map-credits">
+          <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>
+          <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
           <span>·</span><a href="https://ourairports.com/" target="_blank" rel="noreferrer">OurAirports</a>
-        </>}
+        </div>
       </div>
     </section>
   );
