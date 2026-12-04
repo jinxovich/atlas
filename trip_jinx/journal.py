@@ -40,6 +40,7 @@ class PlaceInfo(BaseModel):
     name: str
     name_local: str | None
     country_id: str | None
+    country_name: str | None = None
     region_id: str | None
     latitude: float
     longitude: float

@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, Plane, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, placeName, type Place } from "./api";
+import { api, placeCountryName, placeName, type Place } from "./api";
 
 export interface FlightAirport {
   id: string;
@@ -269,7 +269,7 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
     <div className="panel-head flight-head">
       <button className="light-button back" type="button" onClick={onBack}><ArrowLeft size={16} /> К месту</button>
       <h1>Перелёты</h1>
-      <p className="entry-scope">Куда · {placeName(destination)}</p>
+      <p className="entry-scope">{["Куда", placeName(destination), placeCountryName(destination)].filter(Boolean).join(" · ")}</p>
     </div>
     <div className="detail">
       {loadError && <p role="alert" className="notice">{loadError}</p>}

@@ -6,6 +6,7 @@ export interface Place {
   name: string;
   name_local: string | null;
   country_id: string | null;
+  country_name: string | null;
   region_id: string | null;
   latitude: number;
   longitude: number;
@@ -69,4 +70,8 @@ export async function api<T>(path: string, request: RequestInit = {}): Promise<T
 
 export function placeName(place: Place) {
   return place.name_local ?? place.name;
+}
+
+export function placeCountryName(place: Place) {
+  return place.kind === "city" || place.kind === "region" ? place.country_name : null;
 }
