@@ -7,16 +7,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import case, delete, or_, select
+from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .auth import CurrentAccount, require_account
 from .db import Db
 from .models import Mark, Place, Visit
 
 PlaceKind = Literal["country", "region", "city", "airport"]
+CountryPlaceKind = Literal["region", "city", "airport"]
 KINDS = ("country", "region", "city", "airport")
 Latitude = Annotated[float, Query(ge=-90, le=90)]
 Longitude = Annotated[float, Query(ge=-180, le=180)]
@@ -43,6 +44,16 @@ class PlaceInfo(BaseModel):
     latitude: float
     longitude: float
     code: str | None
+
+
+class CountryPlace(BaseModel):
+    place: PlaceInfo
+    region_name: str | None
+
+
+class CountryPlaces(BaseModel):
+    items: list[CountryPlace]
+    total: int
 
 
 class VisitDate(BaseModel):
@@ -154,6 +165,44 @@ def cities_in_bounds(
 @router.get("/places/{place_id}", response_model=PlaceInfo)
 def place_detail(place_id: str, db: Db):
     return known_place(db, place_id)
+
+
+@router.get("/places/{country_id}/children")
+def country_places(
+    country_id: str,
+    db: Db,
+    kind: CountryPlaceKind,
+    q: str = Query(default="", max_length=100),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=24, ge=1, le=50),
+) -> CountryPlaces:
+    if known_place(db, country_id).kind != "country":
+        raise HTTPException(404, "Страна не найдена.")
+
+    statement = match_places(
+        select(Place).where(Place.country_id == country_id, Place.kind == kind), q
+    )
+    total = (
+        db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
+        or 0
+    )
+    if offset >= total:
+        return CountryPlaces(items=[], total=total)
+
+    region = aliased(Place)
+    rows = db.execute(
+        statement.add_columns(func.coalesce(region.name_local, region.name))
+        .outerjoin(region, Place.region_id == region.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return CountryPlaces(
+        items=[
+            CountryPlace(place=PlaceInfo.model_validate(place), region_name=region_name)
+            for place, region_name in rows
+        ],
+        total=total,
+    )
 
 
 @router.get("/journal")

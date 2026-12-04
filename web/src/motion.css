@@ -49,7 +49,7 @@
     transform: translateX(3px);
   }
 
-  :where(.login-card, .panel-content > .detail, .panel-content > .browse:not(.profile-body, .trip-body),
+  :where(.login-card, .panel-content > .detail, .panel-content > .country-panel, .panel-content > .browse:not(.profile-body, .trip-body),
     .flight-panel, .flight-form, .flight-results, .flight-airports, .entry-status,
     .place-list, .detail > .visit-form, .profile-form, .trip-itinerary,
     .notice, .profile-saved, .assistant-context, .assistant-log > .assistant-turn:last-child,

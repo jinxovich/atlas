@@ -24,7 +24,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; }
+body { margin: 0; min-width: min(320px, 100%); }
 button, input { font: inherit; }
 button, a { -webkit-tap-highlight-color: transparent; }
 button { cursor: pointer; color: inherit; }
@@ -452,13 +452,14 @@ a { color: inherit; }
 }
 @media (max-width: 760px) {
   :root { --header-height: 55px; }
+  .dashboard { --mobile-map-height: clamp(320px, 49dvh, 510px); }
   .topbar { position: sticky; top: 0; z-index: 5; padding: 0 10px; gap: 4px; grid-template-columns: auto 1fr auto; }
   .brand { gap: 4px; font-size: 1.06rem; }
   .brand-mark svg { width: 17px; height: 17px; }
   .view-switch { justify-content: center; gap: 0; }
   .view-switch button { padding: 2px 7px; font-size: .82rem; }
   .view-switch button svg, .owner { display: none; }
-  .workspace { --mobile-map-height: clamp(320px, 49dvh, 510px); height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+  .workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
   .map-card { grid-row: 1; height: var(--mobile-map-height); box-shadow: inset 0 -1px var(--rule); }
   .map-viewport { bottom: auto; height: var(--mobile-map-height); }
   .workspace.show-trips .map-card { height: 0; }
