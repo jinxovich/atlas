@@ -3,14 +3,15 @@ import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from
 import { api } from "./api";
 import { Notice } from "./AtlasChrome";
 
-interface Owner {
+interface AccountSession {
   username: string;
+  can_manage_accounts: boolean;
 }
 
 const Dashboard = lazy(() => import("./Dashboard"));
 const GuestAtlas = lazy(() => import("./GuestAtlas"));
 
-function Login({ onLogin, onBack }: { onLogin: (owner: Owner) => void; onBack: () => void }) {
+function Login({ onLogin, onBack }: { onLogin: (account: AccountSession) => void; onBack: () => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -19,7 +20,7 @@ function Login({ onLogin, onBack }: { onLogin: (owner: Owner) => void; onBack: (
     setError("");
     setPending(true);
     try {
-      onLogin(await api<Owner>("/auth/login", {
+      onLogin(await api<AccountSession>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ username: body.get("username"), password: body.get("password") }),
       }));
@@ -48,21 +49,22 @@ function Login({ onLogin, onBack }: { onLogin: (owner: Owner) => void; onBack: (
 }
 
 export function App() {
-  const [owner, setOwner] = useState<Owner | null | undefined>(undefined);
+  const [account, setAccount] = useState<AccountSession | null | undefined>(undefined);
   const [showLogin, setShowLogin] = useState(false);
-  const expired = useCallback(() => setOwner(null), []);
+  const expired = useCallback(() => setAccount(null), []);
   useEffect(() => {
     const controller = new AbortController();
-    api<Owner>("/auth/session", { signal: controller.signal }).then(setOwner).catch(() => {
-      if (!controller.signal.aborted) setOwner(null);
+    api<AccountSession>("/auth/session", { signal: controller.signal }).then(setAccount).catch(() => {
+      if (!controller.signal.aborted) setAccount(null);
     });
     return () => controller.abort();
   }, []);
   const loading = <main className="boot"><LoaderCircle className="spin" aria-label="Открываю атлас" /></main>;
-  if (owner === undefined) return loading;
-  if (showLogin) return <Login onLogin={(account) => { setOwner(account); setShowLogin(false); }}
+  if (account === undefined) return loading;
+  if (showLogin) return <Login onLogin={(result) => { setAccount(result); setShowLogin(false); }}
     onBack={() => setShowLogin(false)} />;
   return <Suspense fallback={loading}>
-    {owner ? <Dashboard username={owner.username} onExpired={expired} /> : <GuestAtlas onLogin={() => setShowLogin(true)} />}
+    {account ? <Dashboard username={account.username} canManageAccounts={account.can_manage_accounts}
+      onExpired={expired} /> : <GuestAtlas onLogin={() => setShowLogin(true)} />}
   </Suspense>;
 }
