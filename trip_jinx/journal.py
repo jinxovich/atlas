@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import case, delete, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session, aliased
@@ -62,10 +62,12 @@ class CountryRegion(BaseModel):
     name: str
 
 
-class VisitDate(BaseModel):
+class VisitDetails(BaseModel):
     date: str | None = None
+    end_date: str | None = None
+    note: str | None = Field(default=None, max_length=500)
 
-    @field_validator("date")
+    @field_validator("date", "end_date")
     @classmethod
     def validate_date(cls, value: str | None) -> str | None:
         if value is None:
@@ -79,8 +81,17 @@ class VisitDate(BaseModel):
             raise ValueError("Проверь дату визита.") from exc
         return value
 
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if "\x00" in value:
+            raise ValueError("Проверь текст заметки.")
+        return value.strip() or None
 
-class NewVisit(VisitDate):
+
+class NewVisit(VisitDetails):
     id: UUID
 
 
@@ -89,6 +100,8 @@ class VisitInfo(BaseModel):
 
     id: str
     date: str | None
+    end_date: str | None
+    note: str | None
 
 
 class JournalPlace(PlaceInfo):
@@ -304,11 +317,21 @@ def remove_mark(place_id: str, db: Db, account: CurrentAccount):
     db.commit()
 
 
+def check_visit_period(date: str | None, end_date: str | None) -> None:
+    if end_date is None:
+        return
+    if date is None or len(date) != 10 or len(end_date) != 10:
+        raise HTTPException(422, "Для периода укажи полные даты начала и окончания.")
+    if end_date < date:
+        raise HTTPException(422, "Дата окончания должна быть не раньше начала визита.")
+
+
 @router.post(
     "/journal/places/{place_id}/visits", response_model=VisitInfo, status_code=201
 )
 def add_visit(place_id: str, payload: NewVisit, db: Db, account: CurrentAccount):
     known_place(db, place_id)
+    check_visit_period(payload.date, payload.end_date)
     visit_id = str(payload.id)
     insert_once(
         db,
@@ -318,6 +341,8 @@ def add_visit(place_id: str, payload: NewVisit, db: Db, account: CurrentAccount)
             "id": visit_id,
             "place_id": place_id,
             "date": payload.date,
+            "end_date": payload.end_date,
+            "note": payload.note,
             "created_at": datetime.now(UTC),
         },
         "id",
@@ -331,11 +356,22 @@ def add_visit(place_id: str, payload: NewVisit, db: Db, account: CurrentAccount)
 
 
 @router.patch("/journal/visits/{visit_id}", response_model=VisitInfo)
-def edit_visit(visit_id: UUID, payload: VisitDate, db: Db, account: CurrentAccount):
-    visit = db.get(Visit, (account.id, str(visit_id)))
+def edit_visit(visit_id: UUID, payload: VisitDetails, db: Db, account: CurrentAccount):
+    visit = db.get(Visit, (account.id, str(visit_id)), with_for_update=True)
     if visit is None:
         raise HTTPException(404, "Визит не найден.")
-    visit.date = payload.date
+    changes = payload.model_dump(exclude_unset=True)
+    if {"date", "end_date"} & changes.keys():
+        date = changes.get("date", visit.date)
+        end_date = changes.get("end_date", visit.end_date)
+        check_visit_period(date, end_date)
+        changes.update(date=date, end_date=end_date)
+    if changes:
+        db.execute(
+            update(Visit)
+            .where(Visit.account_id == account.id, Visit.id == visit.id)
+            .values(**changes)
+        )
     result = VisitInfo.model_validate(visit)
     db.commit()
     return result

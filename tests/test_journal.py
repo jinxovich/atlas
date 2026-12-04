@@ -493,8 +493,12 @@ def test_accounts_have_independent_marks_and_visit_ids(app):
             for label, client in (("first", first), ("second", second))
         }
         assert after["first"]["marked"] and not after["second"]["marked"]
-        assert after["first"]["visits"] == [{"id": visit_id, "date": "2024"}]
-        assert after["second"]["visits"] == [{"id": visit_id, "date": "2025"}]
+        assert after["first"]["visits"] == [
+            {"id": visit_id, "date": "2024", "end_date": None, "note": None}
+        ]
+        assert after["second"]["visits"] == [
+            {"id": visit_id, "date": "2025", "end_date": None, "note": None}
+        ]
 
 
 def test_account_migration_keeps_the_existing_owner_journal_and_session(
@@ -555,7 +559,9 @@ def test_account_migration_keeps_the_existing_owner_journal_and_session(
             assert client.get("/api/auth/session").json() == {"username": "first-owner"}
             (saved,) = client.get("/api/journal").json()["entries"]
             assert saved["marked"] and saved["place"]["id"] == "country:TUR"
-            assert saved["visits"] == [{"id": visit_id, "date": "2024"}]
+            assert saved["visits"] == [
+                {"id": visit_id, "date": "2024", "end_date": None, "note": None}
+            ]
             assert log_in(client, "first-owner").status_code == 200
     finally:
         engine.dispose()
@@ -756,6 +762,62 @@ def test_repeated_visits_dates_and_removal(app):
         assert client.get("/api/journal").json()["counts"]["country"] == 1
         assert client.delete(f"/api/journal/visits/{second}").status_code == 204
         assert client.get("/api/journal").json()["visited_ids"] == []
+
+
+def test_visit_period_and_note_can_be_saved_and_changed_independently(app):
+    with TestClient(app) as client:
+        assert log_in(client).status_code == 200
+        url = "/api/journal/places/country:TUR/visits"
+        visit_id = str(uuid4())
+        payload = {
+            "id": visit_id,
+            "date": "2024-12-30",
+            "end_date": "2025-01-03",
+            "note": "  Новогодние каникулы  ",
+        }
+        saved = client.post(url, json=payload)
+        assert saved.status_code == 201
+        expected = {**payload, "note": "Новогодние каникулы"}
+        assert saved.json() == expected
+        assert client.post(url, json={**payload, "note": "Повтор"}).json() == expected
+        assert client.get("/api/journal").json()["entries"][0]["visits"] == [expected]
+
+        visit_url = f"/api/journal/visits/{visit_id}"
+        assert client.patch(visit_url, json={"note": " "}).json() == {
+            **expected,
+            "note": None,
+        }
+        assert client.patch(visit_url, json={"date": "2025-01-04"}).status_code == 422
+        assert client.patch(
+            visit_url, json={"date": None, "end_date": None}
+        ).json() == {
+            "id": visit_id,
+            "date": None,
+            "end_date": None,
+            "note": None,
+        }
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"end_date": "2024-06-05"},
+        {"date": "2024-06", "end_date": "2024-06-05"},
+        {"date": "2024-06-04", "end_date": "2024-06"},
+        {"date": "2024-06-05", "end_date": "2024-06-04"},
+        {"date": "2024-06-05", "end_date": "2024-06-31"},
+        {"note": "x" * 501},
+    ],
+)
+def test_rejects_invalid_visit_details(app, fields):
+    with TestClient(app) as client:
+        assert log_in(client).status_code == 200
+        saved = client.post(
+            "/api/journal/places/country:TUR/visits",
+            json={"id": str(uuid4()), **fields},
+        )
+        assert saved.status_code == 422
+        assert client.get("/api/journal").json()["entries"] == []
 
 
 def test_mutations_reject_other_origins(app):

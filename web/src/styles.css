@@ -253,7 +253,7 @@ a { color: inherit; }
 }
 .visits-heading h3 { font-size: 1rem; }
 .visit-form label, .login-card label, .select-field > label { display: grid; gap: 5px; color: var(--muted); font-size: .85rem; }
-.visit-form label > input, .login-card input {
+.visit-form label > input, .login-card input, .visit-editor select, .visit-editor textarea {
   width: 100%;
   height: 43px;
   padding: 7px 10px;
@@ -265,6 +265,9 @@ a { color: inherit; }
 }
 .visit-form input::placeholder { color: var(--muted); font-size: .84rem; }
 .visit-form-actions { display: flex; align-items: center; gap: 6px; margin-top: 9px; }
+.visit-editor { display: grid; gap: 9px; }
+.visit-editor .visit-form-actions { margin-top: 0; }
+.visit-editor textarea { height: auto; min-height: 60px; resize: vertical; }
 .visit-list { margin-top: 7px; }
 .visit-list li {
   min-height: 43px;
@@ -276,7 +279,8 @@ a { color: inherit; }
   font-size: .9rem;
 }
 .visit-list li > svg { flex: none; color: var(--muted); }
-.visit-list li > span { flex: 1; }
+.visit-summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.visit-summary small { display: block; color: var(--muted); white-space: pre-wrap; }
 .delete:hover { color: var(--warning-text); }
 .notice { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; background: var(--warning-wash); color: var(--warning-text); font-size: .88rem; }
 .notice svg { flex: none; margin-top: 2px; }
