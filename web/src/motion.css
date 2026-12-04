@@ -20,7 +20,7 @@
 .view-switch[data-current="true"]::after { opacity: 1; }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(button, select, input, textarea, .search-box, .travel-link, .entry-sources a) {
+  :where(button, input, textarea, .search-box, .travel-link, .entry-sources a) {
     transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease,
       color var(--motion-quick) ease, box-shadow var(--motion-quick) ease, opacity var(--motion-quick) ease;
   }

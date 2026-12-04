@@ -1,7 +1,8 @@
 import { ArrowLeft, ArrowUpRight, ChevronRight, Plane, Search, X } from "lucide-react";
 import { placeName, type Place } from "./api";
 import { entryColor, entryStyles, travelCentre, type DestinationRule, type EntryGuide, type PassportCountry } from "./entry";
-import { PassportOptions } from "./PassportOptions";
+import { passportOptions } from "./passportOptions";
+import { SelectField } from "./SelectField";
 
 interface Props {
   passport: string;
@@ -46,12 +47,8 @@ export function EntryPanel({
     <div className="panel-head entry-head">
       <h1>Условия въезда</h1>
       <p className="entry-scope">Туристическая поездка</p>
-      <label className="passport-select">Страна паспорта
-        <select value={passport} disabled={!passportCountries} onChange={(event) => onPassport(event.target.value)}>
-          <option value="">Из профиля</option>
-          <PassportOptions countries={passportCountries} value={passport} />
-        </select>
-      </label>
+      <SelectField label="Страна паспорта" value={passport} searchable disabled={!passportCountries}
+        options={passportOptions(passportCountries, passport, "Из профиля")} onChange={onPassport} />
       {passportError && <div>
         <p className="entry-scope" role="alert">{passportError}</p>
         <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>
