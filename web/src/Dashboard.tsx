@@ -371,6 +371,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
             onPlace={showPlaceOnMap} onRoute={showTripRoute} onShowMap={showTripMap} focusedStop={focusedStop}
+            journalEntries={journal.entries} onJournalChange={() => void reload()}
             onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}

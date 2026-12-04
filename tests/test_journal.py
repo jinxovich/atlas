@@ -1825,12 +1825,16 @@ def test_trips_keep_saved_itineraries_and_status_per_account(app):
     assert client.get(trips).json() == [plan]
     trip = f"{trips}/{plan['id']}"
     assert client.get(trip + "/itinerary").json() == itinerary
+    route = client.get(trip + "/route").json()
+    assert route["itinerary"] == itinerary
+    assert [place["id"] for place in route["places"]] == ["city:NYC"]
 
     guest = TestClient(app)
     assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
     assert guest.get(trips).json() == []
     assert guest.put(save).status_code == 404
     assert guest.get(trip + "/itinerary").status_code == 404
+    assert guest.get(trip + "/route").status_code == 404
     assert guest.patch(trip, json={"status": "completed"}).status_code == 404
 
     details = {
@@ -1842,11 +1846,20 @@ def test_trips_keep_saved_itineraries_and_status_per_account(app):
         client.patch(trip, json={"details": details}).json()["title"]
         == details["title"]
     )
-    completed = client.patch(trip, json={"status": "completed"}).json()
+    completion = {"status": "completed", "visited_place_ids": ["city:NYC"]}
+    invalid_places = {**completion, "visited_place_ids": ["city:NYC", "airport:IST"]}
+    assert client.patch(trip, json=invalid_places).status_code == 422
+    assert client.get(trips).json()[0]["status"] == "planned"
+    assert client.get("/api/journal").json()["entries"] == []
+
+    completed = client.patch(trip, json=completion).json()
     assert (
         completed["status"] == "completed"
         and completed["start_on"] == details["start_on"]
     )
+    assert client.patch(trip, json=completion).json() == completed
+    assert client.get("/api/journal").json()["counts"]["city"] == 1
+    assert guest.get("/api/journal").json()["entries"] == []
     assert client.put(save).json() == completed
     assert client.patch(trip, json={"status": "planned"}).json()["status"] == "planned"
     details["end_on"] = "2026-09-30"

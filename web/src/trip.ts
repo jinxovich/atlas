@@ -1,3 +1,6 @@
+import type { Place } from "./api";
+import type { Itinerary } from "./assistantApi";
+
 export type TripStatus = "planned" | "completed";
 
 export interface TripDetails {
@@ -11,9 +14,6 @@ export interface Trip extends TripDetails {
   status: TripStatus;
   assistant_turn_id: string | null;
 }
-import type { Place } from "./api";
-import type { Itinerary } from "./assistantApi";
-
 
 export interface TripRoute {
   itinerary: Itinerary;

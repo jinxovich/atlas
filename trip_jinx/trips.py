@@ -3,15 +3,15 @@ from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from .assistant_tools import Itinerary
+from .assistant_tools import Itinerary, PlaceId
 from .auth import CurrentAccount
 from .db import Db
-from .journal import PlaceInfo
-from .models import AccountActivity, AssistantTurn, Place, Trip
+from .journal import PlaceInfo, insert_once
+from .models import AccountActivity, AssistantTurn, Mark, Place, Trip
 
 router = APIRouter(prefix="/api/trips")
 TripStatus = Literal["planned", "completed"]
@@ -45,6 +45,13 @@ class TripInfo(NewTrip):
 class TripChanges(BaseModel):
     details: TripDetails | None = None
     status: TripStatus | None = None
+    visited_place_ids: list[PlaceId] = Field(default_factory=list, max_length=168)
+
+    @model_validator(mode="after")
+    def verify_visited_places(self) -> Self:
+        if self.visited_place_ids and self.status != "completed":
+            raise ValueError("Места можно отметить при завершении поездки.")
+        return self
 
 
 class TripRoute(BaseModel):
@@ -139,12 +146,16 @@ def trip_itinerary(trip_id: UUID, db: Db, account: CurrentAccount):
     return saved_itinerary(db, account.id, trip.assistant_turn_id)
 
 
+def itinerary_place_ids(itinerary: Itinerary) -> set[str]:
+    return {
+        stop.place_id for day in itinerary.days for stop in day.stops if stop.place_id
+    }
+
+
 @router.get("/{trip_id}/route", response_model=TripRoute)
 def trip_route(trip_id: UUID, db: Db, account: CurrentAccount):
     itinerary = trip_itinerary(trip_id, db, account)
-    place_ids = {
-        stop.place_id for day in itinerary.days for stop in day.stops if stop.place_id
-    }
+    place_ids = itinerary_place_ids(itinerary)
     places = (
         db.scalars(select(Place).where(Place.id.in_(place_ids))) if place_ids else []
     )
@@ -157,6 +168,23 @@ def trip_route(trip_id: UUID, db: Db, account: CurrentAccount):
 @router.patch("/{trip_id}", response_model=TripInfo)
 def update_trip(trip_id: UUID, changes: TripChanges, db: Db, account: CurrentAccount):
     trip = owned_trip(db, account.id, trip_id)
+    if changes.visited_place_ids:
+        ids = set(changes.visited_place_ids)
+        actual_places = set(db.scalars(select(Place.id).where(Place.id.in_(ids))))
+        if (
+            trip.assistant_turn_id is None
+            or actual_places != ids
+            or not ids.issubset(
+                itinerary_place_ids(
+                    saved_itinerary(db, account.id, trip.assistant_turn_id)
+                )
+            )
+        ):
+            raise HTTPException(422, "Можно отметить только места из маршрута поездки.")
+        for place_id in sorted(ids):
+            insert_once(
+                db, Mark, {"account_id": account.id, "place_id": place_id}, "place_id"
+            )
     if changes.details is not None:
         trip.title = changes.details.title
         trip.start_on = changes.details.start_on
