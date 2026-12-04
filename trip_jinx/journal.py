@@ -183,16 +183,19 @@ def country_places(
     q: str = Query(default="", max_length=100),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=24, ge=1, le=50),
+    sort: Literal["default", "region"] = "default",
 ) -> CountryPlaces:
     if known_place(db, country_id).kind != "country":
         raise HTTPException(404, "Страна не найдена.")
 
-    statement = match_places(
-        select(Place).where(
-            Place.country_id == country_id, Place.kind == kind, Place.atlas_listed
-        ),
-        q,
+    region = aliased(Place)
+    region_name = func.coalesce(region.name_local, region.name)
+    statement = select(Place).where(
+        Place.country_id == country_id, Place.kind == kind, Place.atlas_listed
     )
+    if sort == "region" and kind != "region":
+        statement = statement.order_by(region_name.asc().nulls_last(), region.id)
+    statement = match_places(statement, q)
     total = (
         db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
         or 0
@@ -200,9 +203,8 @@ def country_places(
     if offset >= total:
         return CountryPlaces(items=[], total=total)
 
-    region = aliased(Place)
     rows = db.execute(
-        statement.add_columns(func.coalesce(region.name_local, region.name))
+        statement.add_columns(region_name)
         .outerjoin(region, Place.region_id == region.id)
         .offset(offset)
         .limit(limit)

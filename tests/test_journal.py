@@ -415,6 +415,40 @@ def test_country_places_list_and_search_only_the_selected_category(app):
         )
 
 
+@pytest.mark.parametrize("kind", ["city", "airport"])
+def test_country_places_sort_by_localized_region_before_pagination(app, kind):
+    country = "country:USA"
+    with Session(app.state.engine) as db:
+        db.get(Place, "region:NY").name_local = "Атлантический регион"
+        db.add(place("region:WEST", "region", "Западный регион", country=country))
+        db.flush()
+        db.add_all(
+            [
+                place(
+                    f"{kind}:A", kind, "Port A", country=country, region="region:WEST"
+                ),
+                place(f"{kind}:B", kind, "Port B", country=country, region="region:NY"),
+                place(f"{kind}:C", kind, "Port C", country=country),
+                place(f"{kind}:D", kind, "Port D", country=country, region="region:NY"),
+            ]
+        )
+        db.commit()
+
+    with TestClient(app) as client:
+        assert log_in(client).status_code == 200
+        params = {"kind": kind, "q": "port", "sort": "region", "limit": 1}
+        for offset, suffix in enumerate(("B", "D", "A", "C")):
+            response = client.get(
+                f"/api/places/{country}/children", params={**params, "offset": offset}
+            )
+            assert response.status_code == 200
+            page = response.json()
+            assert page["total"] == 4
+            assert [item["place"]["id"] for item in page["items"]] == [
+                f"{kind}:{suffix}"
+            ]
+
+
 def test_accounts_have_independent_marks_and_visit_ids(app):
     with TestClient(app) as first, TestClient(app) as second:
         assert log_in(first).status_code == 200
