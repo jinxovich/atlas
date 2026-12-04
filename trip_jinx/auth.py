@@ -1,6 +1,7 @@
 from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from math import ceil
 from secrets import token_urlsafe
 from threading import Lock
 from time import monotonic
@@ -23,27 +24,46 @@ router = APIRouter(prefix="/api/auth")
 
 
 class LoginAttempts:
+    window = 300
+    address_limit = 8
+    username_limit = 5
+    capacity = 2048
+
     def __init__(self):
-        self.entries: OrderedDict[str, tuple[float, int]] = OrderedDict()
+        self.addresses: OrderedDict[str, tuple[float, int]] = OrderedDict()
+        self.usernames: OrderedDict[str, tuple[float, int]] = OrderedDict()
         self.lock = Lock()
 
-    def check(self, address: str) -> None:
-        now = monotonic()
-        with self.lock:
-            start, count = self.entries.pop(address, (now, 0))
-            if now - start >= 300:
-                start, count = now, 0
-            self.entries[address] = (start, count + 1)
-            if len(self.entries) > 2048:
-                self.entries.popitem(last=False)
-        if count >= 8:
+    def _record(
+        self,
+        entries: OrderedDict[str, tuple[float, int]],
+        key: str,
+        limit: int,
+        now: float,
+    ) -> None:
+        deadline, count = entries.get(key, (0.0, 0))
+        if deadline <= now:
+            deadline, count = now + self.window, 0
+        if count >= limit:
             raise HTTPException(
-                429, "Слишком много попыток. Попробуй через несколько минут."
+                429,
+                "Слишком много попыток входа. Попробуй через несколько минут.",
+                headers={"Retry-After": str(ceil(deadline - now))},
             )
+        entries[key] = (deadline, count + 1)
+        entries.move_to_end(key)
+        if len(entries) > self.capacity:
+            entries.popitem(last=False)
 
-    def clear(self, address: str) -> None:
+    def check(self, address: str, username: str) -> None:
         with self.lock:
-            self.entries.pop(address, None)
+            now = monotonic()
+            self._record(self.addresses, address, self.address_limit, now)
+            self._record(self.usernames, username, self.username_limit, now)
+
+    def clear(self, username: str) -> None:
+        with self.lock:
+            self.usernames.pop(username, None)
 
 
 class Credentials(BaseModel):
@@ -84,7 +104,7 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
     settings = request.app.state.settings
     attempts = request.app.state.login_attempts
     address = request.client.host if request.client else "unknown"
-    attempts.check(address)
+    attempts.check(address, payload.username)
     account = db.scalar(select(Account).where(Account.username == payload.username))
     account_hash = account.password_hash if account else None
     if account and is_owner(account, request) and account_hash is None:
@@ -123,7 +143,7 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
         execution_options={"synchronize_session": False},
     )
     db.commit()
-    attempts.clear(address)
+    attempts.clear(payload.username)
     response.set_cookie(
         COOKIE,
         token,
