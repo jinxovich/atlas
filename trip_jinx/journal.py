@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, aliased
 
 from .auth import CurrentAccount, require_account
 from .db import Db
-from .models import AccountActivity, Mark, Place, Visit
+from .models import AccountActivity, Bookmark, Mark, Place, Visit
 
 PlaceKind = Literal["country", "region", "city", "airport"]
 CountryPlaceKind = Literal["region", "city", "airport"]
@@ -118,6 +118,7 @@ class Journal(BaseModel):
     entries: list[JournalEntry]
     visited_ids: list[str]
     counts: dict[str, int]
+    bookmarks: list[PlaceInfo]
 
 
 def known_place(db: Session, place_id: str) -> Place:
@@ -283,6 +284,9 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
         for place in db.scalars(select(Place).where(Place.id.in_(inherited))):
             entries[place.id] = JournalEntry(place=JournalPlace.model_validate(place))
 
+    bookmarks = db.scalars(
+        select(Place).join(Bookmark).where(Bookmark.account_id == account.id)
+    )
     return Journal(
         entries=sorted(
             entries.values(),
@@ -290,6 +294,12 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
         ),
         visited_ids=sorted(visited_ids),
         counts={kind: len(identifiers) for kind, identifiers in visited.items()},
+        bookmarks=[
+            PlaceInfo.model_validate(place)
+            for place in sorted(
+                bookmarks, key=lambda place: (place.name_local or place.name, place.id)
+            )
+        ],
     )
 
 
@@ -314,6 +324,25 @@ def add_mark(place_id: str, db: Db, account: CurrentAccount):
 def remove_mark(place_id: str, db: Db, account: CurrentAccount):
     db.execute(
         delete(Mark).where(Mark.account_id == account.id, Mark.place_id == place_id)
+    )
+    db.commit()
+
+
+@router.put("/journal/bookmarks/{place_id}", status_code=204)
+def add_bookmark(place_id: str, db: Db, account: CurrentAccount):
+    known_place(db, place_id)
+    insert_once(
+        db, Bookmark, {"account_id": account.id, "place_id": place_id}, "place_id"
+    )
+    db.commit()
+
+
+@router.delete("/journal/bookmarks/{place_id}", status_code=204)
+def remove_bookmark(place_id: str, db: Db, account: CurrentAccount):
+    db.execute(
+        delete(Bookmark).where(
+            Bookmark.account_id == account.id, Bookmark.place_id == place_id
+        )
     )
     db.commit()
 

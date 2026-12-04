@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarDays, Check, Flag, Plane, Search, X } from "lucide-react";
+import { ArrowLeft, Bookmark, CalendarDays, Check, Flag, Plane, Search, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, placeName, type Journal, type Kind, type Place } from "./api";
 import { CountryFlag, kinds, PlaceIcon } from "./PlaceIcon";
@@ -142,11 +142,13 @@ interface Props extends Pick<PlaceListProps, "browse" | "pending" | "onPick" | "
   onBack: () => void;
   backLabel: string;
   onFlights: () => void;
+  bookmarked: boolean;
+  onBookmark: (id: string) => void;
   visits: ReactNode;
 }
 
 export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack, backLabel, onFlights, onPick,
-  onMark, showError, visits }: Props) {
+  onMark, bookmarked, onBookmark, showError, visits }: Props) {
   const { country, kind, query } = browse;
   const [visitsOpen, setVisitsOpen] = useState(false);
   const [regionId, setRegionId] = useState("");
@@ -176,6 +178,10 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
           <h1 title={placeName(country)}>{placeName(country)}</h1>
         </div>
         <div className="country-actions">
+          <button type="button" className="icon-button bookmark-toggle" aria-label="Хочу сюда" title="Хочу сюда"
+            aria-pressed={bookmarked} disabled={pending} onClick={() => onBookmark(country.id)}>
+            <Bookmark size={18} fill={bookmarked ? "currentColor" : "none"} />
+          </button>
           <button type="button" className="icon-button" aria-label="Визиты" title="Визиты" aria-expanded={visitsOpen}
             aria-controls="country-visits" onClick={() => setVisitsOpen((value) => !value)}><CalendarDays size={18} /></button>
           <button type="button" className="icon-button" aria-label="Авиабилеты" title="Авиабилеты" onClick={onFlights}><Plane size={18} /></button>

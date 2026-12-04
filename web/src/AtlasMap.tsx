@@ -129,6 +129,7 @@ const style: StyleSpecification = {
     points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
     selection: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
     "trip-route": { type: "geojson", data: EMPTY_POINTS },
+    bookmarks: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
   },
   layers: [
     { id: "ocean", type: "background", paint: { "background-color": "#e0d6f2" } },
@@ -194,6 +195,8 @@ const style: StyleSpecification = {
       paint: { "circle-radius": 7, "circle-color": selectedStroke, "circle-stroke-width": 1.5, "circle-stroke-color": "#fff" } },
     { id: "trip-line", type: "line", source: "trip-route",
       paint: { "line-color": "#6242a3", "line-width": 2.5, "line-dasharray": [2, 2] } },
+    { id: "bookmark-points", type: "circle", source: "bookmarks",
+      paint: { "circle-radius": 6, "circle-color": "#896122", "circle-stroke-width": 2, "circle-stroke-color": "#fff" } },
   ],
 };
 
@@ -213,14 +216,17 @@ interface Props {
   routeStops?: RouteStop[];
   routeFocus?: { placeId?: string } | null;
   onRouteStop?: (index: number) => void;
+  bookmarkPlaces?: Place[];
 }
 
-export function AtlasMap({ journal, selected, onPick, flightSelection = false, entryMode, entryRules, routeStops, routeFocus, onRouteStop }: Props) {
+export function AtlasMap({ journal, selected, onPick, flightSelection = false, entryMode, entryRules,
+  routeStops, routeFocus, onRouteStop, bookmarkPlaces }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
   const guest = journal === undefined;
-  const selectionMode = useRef({ entryMode, flightSelection });
+  const bookmarkMode = bookmarkPlaces !== undefined;
+  const selectionMode = useRef({ entryMode, flightSelection, bookmarkMode });
   const entryTerritories = useRef(new Set<string>());
   const painted = useRef<string[]>([]);
   const entryColors = useRef(new Map<string, string>());
@@ -233,7 +239,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
   const [mapError, setMapError] = useState("");
   const [cityError, setCityError] = useState(false);
   select.current = onPick;
-  selectionMode.current = { entryMode, flightSelection };
+  selectionMode.current = { entryMode, flightSelection, bookmarkMode };
 
   useEffect(() => {
     if (!container.current) return;
@@ -267,8 +273,9 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
       closeOnClick: false, closeButton: false, offset: 12, className: "atlas-tooltip", focusAfterOpen: false,
     });
     const featureAt = (point: MapMouseEvent["point"], padding = 0) => {
-      const { entryMode, flightSelection } = selectionMode.current;
-      const markers = (entryMode ? CITY_LAYERS : POINT_LAYERS).filter((layer) => current.getLayer(layer));
+      const { entryMode, flightSelection, bookmarkMode } = selectionMode.current;
+      const layers = bookmarkMode ? ["bookmark-points"] : entryMode ? CITY_LAYERS : POINT_LAYERS;
+      const markers = layers.filter((layer) => current.getLayer(layer));
       const marker = markers.length && current.queryRenderedFeatures(point, { layers: markers })[0];
       if (marker) return marker;
       if (padding) {
@@ -279,6 +286,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
         const nearby = dots.length && current.queryRenderedFeatures(area, { layers: dots })[0];
         if (nearby) return nearby;
       }
+      if (bookmarkMode) return undefined;
       const allowRegions = !guest && !flightSelection && (!entryMode || entryTerritories.current.size > 0);
       const boundaries = (allowRegions ? ["regions-fill", "countries-fill"] : ["countries-fill"])
         .filter((layer) => current.getLayer(layer));
@@ -321,7 +329,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
     const source = current.getSource<GeoJSONSource>("catalog-cities");
     let pending: AbortController | undefined;
     const loadCities = async () => {
-      if (!source) return;
+      if (!source || bookmarkMode) return;
       pending?.abort();
       setCityError(false);
       const query = cityQuery(current);
@@ -369,7 +377,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
       current.off("moveend", loadCities);
       pending?.abort();
     };
-  }, [projection, ready]);
+  }, [projection, ready, bookmarkMode]);
 
   useEffect(() => {
     const current = map.current;
@@ -457,6 +465,20 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
 
   useEffect(() => {
     const current = map.current;
+    if (!ready || !current?.getLayer("bookmark-points")) return;
+    for (const layer of ["catalog-city-dots", "catalog-city-labels"]) {
+      current.setLayoutProperty(layer, "visibility", bookmarkMode ? "none" : "visible");
+    }
+    if (bookmarkMode) setCityError(false);
+  }, [bookmarkMode, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    map.current?.getSource<GeoJSONSource>("bookmarks")?.setData(placePoints(bookmarkPlaces ?? []));
+  }, [bookmarkPlaces, ready]);
+
+  useEffect(() => {
+    const current = map.current;
     const source = current?.getSource<GeoJSONSource>("trip-route");
     if (!ready || !current || !source || !routeStops?.length || !onRouteStop) return;
 
@@ -535,7 +557,8 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
           }}><LocateFixed size={18} /></button>
         </div>
         {!guest && <ul className="map-key" aria-label="Условные обозначения" aria-hidden={entryMode}>
-          <li><span className="swatch" style={{ backgroundColor: visitedLand }} />Посещено</li>
+          {bookmarkMode ? <li><span className="swatch" style={{ backgroundColor: "#896122" }} />Хочу сюда</li>
+            : <li><span className="swatch" style={{ backgroundColor: visitedLand }} />Посещено</li>}
           {!!routeStops && routeStops.length > 1 && <li><span className="trip-line-swatch" />Порядок остановок</li>}
         </ul>}
         <ul className="map-key" aria-label="Условные обозначения" aria-hidden={!entryMode}>

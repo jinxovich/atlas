@@ -880,6 +880,23 @@ def test_owner_can_page_through_visit_and_trip_activity(app):
             )
 
 
+def test_bookmarks_sync_per_account_without_marking_visits(app):
+    with TestClient(app) as laptop, TestClient(app) as phone, TestClient(app) as guest:
+        path = "/api/journal/bookmarks/city:NYC"
+        assert laptop.put(path).status_code == 401
+        assert log_in(laptop).status_code == 200
+        assert log_in(phone).status_code == 200
+        assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+        assert laptop.put(path).status_code == laptop.put(path).status_code == 204
+        snapshot = phone.get("/api/journal").json()
+        assert [place["id"] for place in snapshot["bookmarks"]] == ["city:NYC"]
+        assert snapshot["visited_ids"] == []
+        assert guest.delete(path).status_code == 204
+        assert guest.get("/api/journal").json()["bookmarks"] == []
+        assert phone.delete(path).status_code == 204
+        assert laptop.get("/api/journal").json()["bookmarks"] == []
+
+
 def test_marks_sync_and_roll_up_without_counting_transit(app):
     with TestClient(app) as laptop, TestClient(app) as phone:
         assert log_in(laptop).status_code == log_in(phone).status_code == 200
