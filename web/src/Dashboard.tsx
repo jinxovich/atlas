@@ -1,23 +1,24 @@
 import {
-  ArrowLeft, CalendarDays, Check, ChevronRight,
+  ArrowLeft, Bookmark, CalendarDays, Check, ChevronRight,
   CircleUserRound, Flag, Pencil, Plane,
   Plus, Search, ShieldCheck, Trash2, X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AdminPanel } from "./AdminPanel";
 import { AtlasMap } from "./AtlasMap";
 import { AtlasHeader, Notice, type AtlasView } from "./AtlasChrome";
 import { AssistantPanel } from "./AssistantPanel";
-import { api, emptyJournal, placeCountryName, placeName, RequestError, type Journal, type Kind, type Place, type VisitDetails } from "./api";
+import { api, emptyJournal, matchesPlace, placeCountryName, placeName, RequestError, type Journal, type Kind, type Place, type VisitDetails } from "./api";
 import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
 import type { EntryGuide, PassportCountry } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 import { scrollBehavior, useContentEntrance } from "./motion";
+import { clearOfflineTrips } from "./offlineTrips";
 import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
-import type { Trip } from "./trip";
+import type { RouteStop, Trip } from "./trip";
 import { visitDraft, VisitEditor, type DraftVisit } from "./VisitEditor";
 
 const allKinds = Object.keys(kinds) as Kind[];
@@ -45,6 +46,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const [view, setView] = useState<AtlasView>("places");
   const [kind, setKind] = useState<Kind | "all">("all");
   const [query, setQuery] = useState("");
+  const [bookmarksOnly, setBookmarksOnly] = useState(false);
   const [entryQuery, setEntryQuery] = useState("");
   const [passportOverride, setPassportOverride] = useState("");
   const [passportCountries, setPassportCountries] = useState<PassportCountry[] | null>(null);
@@ -67,6 +69,9 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const [trips, setTrips] = useState<Trip[] | null>(null);
   const [tripsError, setTripsError] = useState("");
   const [tripsRefresh, setTripsRefresh] = useState(0);
+  const [routeStops, setRouteStops] = useState<RouteStop[]>([]);
+  const [routeFocus, setRouteFocus] = useState<{ placeId?: string } | null>(null);
+  const [focusedStop, setFocusedStop] = useState<{ index: number } | null>(null);
   const loadVersion = useRef(0);
   const pickVersion = useRef(0);
   const sidePanel = useRef<HTMLElement>(null);
@@ -108,7 +113,8 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   useEffect(() => {
     const isEntry = view === "entry";
     const search = isEntry ? entryQuery.trim() : query;
-    if (view === "journal" || view === "trips" || view === "profile" || view === "admin" || (isEntry && !search)) return;
+    if (view === "journal" || view === "trips" || view === "profile" || view === "admin"
+      || (isEntry && !search) || (view === "places" && bookmarksOnly)) return;
     const controller = new AbortController();
     setSearchError("");
     setPlaces([]);
@@ -130,7 +136,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
       }
     }, search ? 160 : 0);
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [kind, query, entryQuery, view, showError]);
+  }, [kind, query, entryQuery, view, bookmarksOnly, showError]);
 
   useEffect(() => {
     if (!needsPassports || passportCountries) return;
@@ -251,6 +257,11 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     void mutate("/journal/marks/" + encodeURIComponent(id), { method: marked ? "DELETE" : "PUT" });
   }
 
+  function toggleBookmark(id: string) {
+    const saved = journal.bookmarks?.some((place) => place.id === id);
+    void mutate("/journal/bookmarks/" + encodeURIComponent(id), { method: saved ? "DELETE" : "PUT" });
+  }
+
   async function saveVisit(details: VisitDetails) {
     if (!draft || !selected || pending) return;
     const { id, isNew } = draft;
@@ -268,6 +279,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     setPending(true);
     try {
       await api("/auth/logout", { method: "POST" });
+      await clearOfflineTrips().catch(() => {});
       onExpired();
     } catch (error) {
       showError(error, setNotice);
@@ -283,6 +295,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     setNotice("");
     resetSelection();
     if (next !== view) {
+      setBookmarksOnly(false);
       if (next === "entry") {
         setPassportOverride("");
         setGuide(null);
@@ -300,11 +313,31 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
+  const showTripRoute = useCallback((stops: RouteStop[]) => {
+    setRouteStops(stops);
+    setRouteFocus(null);
+    setFocusedStop(null);
+  }, []);
+
+  function showTripMap(placeId?: string) {
+    setRouteFocus({ placeId });
+    if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
+  }
+
+  const focusTripStop = useCallback((index: number) => setFocusedStop({ index }), []);
+
   const entry = journal.entries.find(({ place }) => place.id === selected?.id);
   const visited = new Set(journal.visited_ids);
+  const bookmarks = journal.bookmarks ?? emptyJournal.bookmarks;
+  const bookmarkedIds = new Set(bookmarks.map(({ id }) => id));
+  const isBookmarked = Boolean(selected && bookmarkedIds.has(selected.id));
+  const savedFilter = view === "places" && bookmarksOnly;
+  const filteredBookmarks = useMemo(() => savedFilter ? bookmarks.filter((place) =>
+    (kind === "all" || kind === place.kind) && matchesPlace(place, query)) : undefined,
+  [bookmarks, kind, query, savedFilter]);
   const list = view === "journal"
     ? journal.entries.filter(({ place }) => kind === "all" || place.kind === kind).map(({ place }) => place)
-    : places;
+    : filteredBookmarks ?? places;
   const savedTurns = new Set((trips ?? []).flatMap(({ assistant_turn_id: id }) => id ? [id] : []));
   const assistantLauncher = view === "places";
   const countryOpen = !showFlights && selected?.kind === "country" && (view === "places" || view === "journal");
@@ -351,7 +384,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
       </AtlasHeader>
 
       {view === "admin" && canManageAccounts ? <AdminPanel username={username} showError={showError} /> :
-      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
+      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}${routeStops.length && view === "trips" ? " has-trip-route" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Личный кабинет" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
           {view === "profile" ? <ProfilePanel username={username}
@@ -360,7 +393,10 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
             showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
-            onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
+            username={username}
+            onPlace={showPlaceOnMap} onRoute={showTripRoute} onShowMap={showTripMap} focusedStop={focusedStop}
+            journalEntries={journal.entries} onJournalChange={() => void reload()}
+            onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
               onBack={() => { setShowFlights(false); showPanelOnMobile(); }} showError={showError} />
@@ -393,7 +429,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
             <CountryPanel key={countryBrowse.country.id} browse={countryBrowse} journal={journal} pending={pending}
               onBrowseChange={(kind, query) => setCountryBrowse({ ...countryBrowse, kind, query })}
               onBack={returnToBrowse} backLabel={backLabel} onFlights={openFlights} onPick={choose}
-              onMark={toggleMark} showError={showError} visits={visits} />
+              onMark={toggleMark} bookmarked={isBookmarked} onBookmark={toggleBookmark} showError={showError} visits={visits} />
           ) : selected ? (
             <div className="detail" key={selected.id}>
               <div className="detail-navigation">
@@ -409,12 +445,18 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
                 <div><p>{placeSubtitle(selected)}</p>
                   <h2>{placeName(selected)}</h2></div>
               </div>
-              <button className={entry?.marked ? "secondary marked" : "primary"}
-                disabled={pending} aria-pressed={Boolean(entry?.marked)}
-                onClick={() => toggleMark(selected.id, Boolean(entry?.marked))}>
-                {entry?.marked ? <Check size={18} /> : <Plus size={18} />}
-                {entry?.marked ? "Снять отметку" : visited.has(selected.id) ? "Отметить отдельно" : "Отметить посещение"}
-              </button>
+              <div className="place-actions">
+                <button className={entry?.marked ? "secondary marked" : "primary"}
+                  disabled={pending} aria-pressed={Boolean(entry?.marked)}
+                  onClick={() => toggleMark(selected.id, Boolean(entry?.marked))}>
+                  {entry?.marked ? <Check size={18} /> : <Plus size={18} />}
+                  {entry?.marked ? "Снять отметку" : visited.has(selected.id) ? "Отметить отдельно" : "Отметить посещение"}
+                </button>
+                <button className="secondary bookmark-toggle" type="button" disabled={pending} aria-pressed={isBookmarked}
+                  onClick={() => toggleBookmark(selected.id)}>
+                  <Bookmark size={17} fill={isBookmarked ? "currentColor" : "none"} /> Хочу сюда
+                </button>
+              </div>
               {selected.kind !== "region" && <button className="secondary place-flights" type="button"
                 onClick={openFlights}><Plane size={17} /> Авиабилеты</button>}
               {visits}
@@ -435,9 +477,15 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
                 {allKinds.map((category) => <button key={category} aria-pressed={kind === category}
                   onClick={() => setKind(category)}>{kinds[category].label}</button>)}
               </div>
-              <h2 className="list-title">{view === "journal" ? "Посещённые места" : query ? "Результаты" : "Места"}</h2>
-              {searchError && view === "places" && <Notice>{searchError}</Notice>}
-              {loading && view === "places" ? <p className="empty" role="status">Ищу места…</p>
+              <div className="place-list-heading">
+                <h2 className="list-title">{view === "journal" ? "Посещённые места" : savedFilter ? "Сохранённые места" : query ? "Результаты" : "Места"}</h2>
+                {view === "places" && <button className="light-button bookmark-toggle" type="button" aria-pressed={savedFilter}
+                  onClick={() => setBookmarksOnly((current) => !current)}>
+                  <Bookmark size={15} fill={savedFilter ? "currentColor" : "none"} /> Хочу сюда
+                </button>}
+              </div>
+              {searchError && view === "places" && !savedFilter && <Notice>{searchError}</Notice>}
+              {loading && view === "places" && !savedFilter ? <p className="empty" role="status">Ищу места…</p>
                 : list.length ? (
                   <ul className="place-list" key={kind}>
                     {list.map((place) => (
@@ -446,23 +494,27 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
                           <PlaceIcon place={place} />
                           <span className="place-text"><strong>{placeName(place)}</strong>
                             <small>{placeSubtitle(place)}</small></span>
+                          {bookmarkedIds.has(place.id) && <Bookmark className="place-bookmark" size={15} aria-label="Хочу сюда" />}
                           {visited.has(place.id) ? <Check className="visited-tick" size={17} /> : <ChevronRight size={16} />}
                         </button>
                       </li>
                     ))}
                   </ul>
-                ) : !searchError && <p className="empty">{view === "journal" ? "Отметки этого типа появятся здесь." : "Подходящих мест нет."}</p>}
+                ) : (savedFilter || !searchError) && <p className="empty">{view === "journal" ? "Отметки этого типа появятся здесь."
+                  : savedFilter && !bookmarks.length ? "Отметь «Хочу сюда» в карточке места." : "Подходящих мест нет."}</p>}
             </div>
           )}
           </>}
           </div>
         </aside>
-        <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
+        <AtlasMap journal={filteredBookmarks && !showFlights ? emptyJournal : journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
+          bookmarkPlaces={showFlights ? undefined : filteredBookmarks}
+          routeStops={view === "trips" ? routeStops : undefined} routeFocus={routeFocus} onRouteStop={focusTripStop}
           flightSelection={showFlights} entryMode={view === "entry"} entryRules={guide?.rules} />
       </div>}
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={username}
-        selected={selected} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />
+        selected={selected} bookmarks={bookmarks} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />
     </main>
   );
 }

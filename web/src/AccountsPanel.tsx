@@ -5,6 +5,7 @@ import { api, RequestError } from "./api";
 export interface AccountUsage {
   username: string;
   marks: number;
+  bookmarks: number;
   visits: number;
   trips: number;
   assistant_replies: number;
@@ -183,7 +184,7 @@ export function AccountsPanel({ username, usage, onAccountCreated, showError }: 
     {accounts && <div className="accounts-table-scroll"><table className="accounts-table accounts-usage-table">
       <thead><tr>
         <th scope="col">Логин</th><th scope="col">Создан</th><th scope="col">Последний вход</th>
-        <th scope="col">Отметки</th><th scope="col">Визиты</th><th scope="col">Поездки</th>
+        <th scope="col">Отметки</th><th scope="col">Закладки</th><th scope="col">Визиты</th><th scope="col">Поездки</th>
         <th scope="col">Ответы ИИ</th><th scope="col">Сеансы</th>
       </tr></thead>
       <tbody>{accounts.map((account) => {
@@ -193,6 +194,7 @@ export function AccountsPanel({ username, usage, onAccountCreated, showError }: 
           <td>{account.created_at ? timestamp(account.created_at) : "Нет данных"}</td>
           <td>{account.last_login_at ? timestamp(account.last_login_at) : account.created_at ? "Ещё не входил" : "Нет данных"}</td>
           <td>{stats?.marks ?? "—"}</td>
+          <td>{stats?.bookmarks ?? "—"}</td>
           <td>{stats?.visits ?? "—"}</td>
           <td>{stats?.trips ?? "—"}</td>
           <td>{stats?.assistant_replies ?? "—"}</td>

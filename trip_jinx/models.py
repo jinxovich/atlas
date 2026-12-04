@@ -104,6 +104,13 @@ class Mark(Base):
     place_id: Mapped[str] = mapped_column(ForeignKey("places.id"), primary_key=True)
 
 
+class Bookmark(Base):
+    __tablename__ = "bookmarks"
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    place_id: Mapped[str] = mapped_column(ForeignKey("places.id"), primary_key=True)
+
+
 class Visit(Base):
     __tablename__ = "visits"
 

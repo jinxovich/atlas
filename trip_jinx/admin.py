@@ -13,6 +13,7 @@ from .models import (
     Account,
     AssistantConversation,
     AssistantTurn,
+    Bookmark,
     LoginSession,
     Mark,
     Place,
@@ -26,6 +27,7 @@ router = APIRouter(prefix="/api/admin")
 class AccountUsage(BaseModel):
     username: str
     marks: int
+    bookmarks: int
     visits: int
     trips: int
     assistant_replies: int
@@ -109,6 +111,7 @@ def overview(db: Db, request: Request, _admin: AdminOnly):
         select(
             Account.username,
             account_count(Mark).label("marks"),
+            account_count(Bookmark).label("bookmarks"),
             account_count(Visit).label("visits"),
             account_count(Trip).label("trips"),
             account_count(AssistantTurn).label("assistant_replies"),

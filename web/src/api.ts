@@ -33,13 +33,20 @@ export interface Journal {
   entries: JournalEntry[];
   visited_ids: string[];
   counts: Record<Kind, number>;
+  bookmarks: Place[];
 }
 
 export const emptyJournal: Journal = {
   entries: [],
   visited_ids: [],
   counts: { country: 0, region: 0, city: 0, airport: 0 },
+  bookmarks: [],
 };
+
+export function matchesPlace(place: Place, query: string) {
+  const term = query.trim().toLocaleLowerCase("ru");
+  return [place.name, place.name_local, place.code].some((value) => value?.toLocaleLowerCase("ru").includes(term));
+}
 
 export class RequestError extends Error {
   constructor(message: string, readonly status: number) {

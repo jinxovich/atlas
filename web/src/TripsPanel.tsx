@@ -1,19 +1,25 @@
-import { ArrowLeft, CalendarDays, Check, ChevronRight, Luggage, MessageCircle, Pencil, Plus, Undo2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./api";
-import type { Itinerary } from "./assistantApi";
+import { ArrowLeft, CalendarDays, Check, ChevronRight, Luggage, MapPin, MessageCircle, Pencil, Plus, Undo2 } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { api, placeName, type Journal } from "./api";
 import { ItineraryDays } from "./ItineraryDays";
 import { useContentEntrance } from "./motion";
-import type { Trip, TripDetails, TripStatus } from "./trip";
+import { OfflineTripActions } from "./OfflineTripActions";
+import { currentTripDay, type RouteStop, type Trip, type TripDetails, type TripRoute, type TripStatus } from "./trip";
 import "./TripsPanel.css";
 
 interface Props {
+  username: string;
   trips: Trip[] | null;
   loadError: string;
   onRetry: () => void;
   onPlan: () => void;
   onPlace: (id: string) => void;
+  onRoute: (stops: RouteStop[]) => void;
+  onShowMap: (placeId?: string) => void;
+  focusedStop: { index: number } | null;
   onTripChange: (trip: Trip) => void;
+  journalEntries: Journal["entries"];
+  onJournalChange: () => void;
   showError: (error: unknown, display: (message: string) => void) => void;
 }
 
@@ -25,48 +31,85 @@ function dates({ start_on: start, end_on: end }: TripDetails) {
   return start ? dateLabel(start) : end ? `До ${dateLabel(end)}` : "";
 }
 
-function SavedItinerary({ trip, onPlace, showError }: {
+function SavedItinerary({ trip, route, onPlace, onRoute, onShowMap, focusedStop }: {
   trip: Trip;
+  route: TripRoute;
   onPlace: Props["onPlace"];
-  showError: Props["showError"];
+  onRoute: Props["onRoute"];
+  onShowMap: Props["onShowMap"];
+  focusedStop: Props["focusedStop"];
 }) {
-  const [itinerary, setItinerary] = useState<Itinerary | null>(null);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const [day, setDay] = useState(() => currentTripDay(trip, route.itinerary.days.length));
+  const stops = useMemo(() => {
+    const places = new Map(route.places.map((place) => [place.id, place]));
+    return route.itinerary.days[day]?.stops.flatMap(({ place_id, name }, index) => {
+      const place = place_id ? places.get(place_id) : undefined;
+      return place ? [{ index, name, place }] : [];
+    }) ?? [];
+  }, [route, day]);
   useEffect(() => {
-    const controller = new AbortController();
-    setError("");
-    api<Itinerary>(`/trips/${trip.id}/itinerary`, { signal: controller.signal }).then((result) => {
-      if (!controller.signal.aborted) setItinerary(result);
-    }).catch((failure) => {
-      if (!controller.signal.aborted) showError(failure, setError);
-    });
-    return () => controller.abort();
-  }, [retry, showError, trip.id]);
+    onRoute(stops);
+    return () => onRoute([]);
+  }, [onRoute, stops]);
 
-  if (error) return <div>
-    <p className="notice" role="alert">{error}</p>
-    <button className="light-button" type="button" onClick={() => setRetry((value) => value + 1)}>Повторить</button>
-  </div>;
-  if (!itinerary) return <p className="empty" role="status">Загружаю маршрут…</p>;
   return <section className="trip-itinerary" aria-label="Маршрут по дням">
-    <ItineraryDays itinerary={itinerary} turnId={trip.assistant_turn_id!} onPlace={onPlace} />
+    <div className="trip-route-controls">
+      {route.itinerary.days.length > 1 && <div className="trip-day-picker" role="group" aria-label="День маршрута">
+        {route.itinerary.days.map((_, index) => <button className="light-button" key={index} type="button"
+          aria-pressed={day === index} onClick={() => setDay(index)}>День {index + 1}</button>)}
+      </div>}
+      {stops.length > 0 && <button className="light-button" type="button" onClick={() => onShowMap()}>
+        <MapPin size={16} /> Карта дня
+      </button>}
+    </div>
+    <ItineraryDays itinerary={route.itinerary} dayIndex={day} focusedStop={focusedStop}
+      turnId={trip.assistant_turn_id!}
+      onPlace={(id) => stops.some(({ place }) => place.id === id) ? onShowMap(id) : onPlace(id)} />
   </section>;
 }
 
-export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripChange, showError }: Props) {
+export function TripsPanel({ username, trips, loadError, onRetry, onPlan, onPlace, onRoute, onShowMap, focusedStop, onTripChange,
+  journalEntries, onJournalChange, showError }: Props) {
   const [category, setCategory] = useState<TripStatus>("planned");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [completing, setCompleting] = useState(false);
+  const [visited, setVisited] = useState<string[]>([]);
+  const [savedRoute, setSavedRoute] = useState<{ tripId: string; route: TripRoute } | null>(null);
+  const [routeError, setRouteError] = useState("");
+  const [routeRetry, setRouteRetry] = useState(0);
   const active = trips?.find(({ id }) => id === activeId);
+  const hasRoute = Boolean(active?.assistant_turn_id);
+  const route = savedRoute && savedRoute.tripId === activeId ? savedRoute.route : null;
   const planned = category === "planned";
   const items = trips?.filter(({ status }) => status === category);
   const body = useContentEntrance<HTMLDivElement>(editing ? "form" : active?.id ?? category);
 
+  useEffect(() => {
+    if (!activeId || !hasRoute) return;
+    const controller = new AbortController();
+    setRouteError("");
+    api<TripRoute>(`/trips/${activeId}/route`, { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) setSavedRoute({ tripId: activeId, route: result });
+    }).catch((failure) => {
+      if (!controller.signal.aborted) showError(failure, setRouteError);
+    });
+    return () => controller.abort();
+  }, [activeId, hasRoute, routeRetry, showError]);
+
+  const journalIds = new Set(journalEntries.filter(({ marked, visits }) => marked || visits.length).map(({ place }) => place.id));
+  const routePlaces = new Map(route?.places.map((place) => [place.id, place]));
+  const itineraryIds = new Set(route?.itinerary.days.flatMap(({ stops }) => stops.map(({ place_id }) => place_id)));
+  const completionPlaces = [...itineraryIds].flatMap((id) => {
+    const place = id ? routePlaces.get(id) : undefined;
+    return place && !journalIds.has(place.id) ? [place] : [];
+  });
+
   function back() {
     if (editing) setEditing(false);
+    else if (completing) setCompleting(false);
     else setActiveId(null);
     setError("");
   }
@@ -111,7 +154,11 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
 
   async function moveTrip() {
     const status = active?.status === "planned" ? "completed" : "planned";
-    if (await save({ method: "PATCH", body: JSON.stringify({ status }) })) {
+    const visited_place_ids = status === "completed" && completing
+      ? visited.filter((id) => !journalIds.has(id)) : [];
+    if (await save({ method: "PATCH", body: JSON.stringify({ status, visited_place_ids }) })) {
+      if (visited_place_ids.length) onJournalChange();
+      setCompleting(false);
       setActiveId(null);
       setCategory(status);
     }
@@ -120,7 +167,7 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
   return <>
     <div className="panel-head trip-head">
       {(active || editing) && <button className="back" type="button" disabled={pending} onClick={back}>
-        <ArrowLeft size={17} /> {editing ? "Назад" : "Поездки"}
+        <ArrowLeft size={17} /> {editing || completing ? "Назад" : "Поездки"}
       </button>}
       <h1>{editing ? active ? "Редактирование" : "Новая поездка" : active?.title ?? "Поездки"}</h1>
       {!active && !editing && <div className="trip-tabs" role="group" aria-label="Категории поездок">
@@ -139,13 +186,44 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
         </div>
         <button className="primary" type="submit" disabled={pending}><Check size={17} />{pending ? "Сохраняю…" : "Сохранить"}</button>
       </form> : active ? <>
-        <div className="trip-actions">
+        {completing ? <form className="trip-complete" onSubmit={(event) => {
+          event.preventDefault();
+          void moveTrip();
+        }}>
+          <fieldset disabled={pending}>
+            <legend>Какие места добавить в журнал?</legend>
+            {completionPlaces.length ? completionPlaces.map((place) => <label key={place.id}>
+              <input type="checkbox" checked={visited.includes(place.id)} onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                setVisited((current) => checked ? [...current, place.id] : current.filter((id) => id !== place.id));
+              }} />
+              {placeName(place)}
+            </label>) : <p className="empty">В маршруте больше нет мест для отметки.</p>}
+          </fieldset>
+          <button type="submit" className="primary" disabled={pending}><Check size={17} />
+            {pending ? "Сохраняю…" : visited.some((id) => !journalIds.has(id)) ? "Завершить и отметить" : "Завершить без отметок"}
+          </button>
+        </form> : <div className="trip-actions">
           <button className="light-button" type="button" onClick={() => setEditing(true)} disabled={pending}><Pencil size={15} /> Изменить</button>
-          <button className="light-button" type="button" onClick={moveTrip} disabled={pending}>
+          <button className="light-button" type="button" onClick={() => {
+            if (active.status === "planned" && completionPlaces.length) {
+              setVisited([]);
+              setCompleting(true);
+            } else void moveTrip();
+          }} disabled={pending || (active.status === "planned" && hasRoute && !route && !routeError)}>
             {active.status === "planned" ? <><Check size={16} /> Завершить поездку</> : <><Undo2 size={16} /> Вернуть в планы</>}
           </button>
-        </div>
-        {active.assistant_turn_id && <SavedItinerary key={active.id} trip={active} onPlace={onPlace} showError={showError} />}
+        </div>}
+        {route ? <>
+          {!completing && <OfflineTripActions key={active.id} username={username} trip={active}
+            dates={dates(active)} itinerary={route.itinerary} />}
+          <SavedItinerary key={active.id} trip={active} route={route} onPlace={onPlace}
+            onRoute={onRoute} onShowMap={onShowMap} focusedStop={focusedStop} />
+        </>
+          : hasRoute && (routeError ? <div>
+            <p className="notice" role="alert">{routeError}</p>
+            <button className="light-button" type="button" onClick={() => setRouteRetry((value) => value + 1)}>Повторить</button>
+          </div> : <p className="empty" role="status">Загружаю маршрут…</p>)}
       </> : <>
         <div className="trip-actions">
           {planned && <button className="primary" type="button" onClick={onPlan}><MessageCircle size={17} /> Спланировать поездку</button>}

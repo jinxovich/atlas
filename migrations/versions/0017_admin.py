@@ -5,8 +5,8 @@ from os import environ
 import sqlalchemy as sa
 from alembic import context, op
 
-revision = "0016_admin"
-down_revision = "0015"
+revision = "0017"
+down_revision = "0016"
 
 
 def upgrade():

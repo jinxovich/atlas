@@ -109,6 +109,7 @@ export function AdminPanel({ username, showError }: {
             ["Страны и территории", overview.places.country ?? 0], ["Регионы", overview.places.region ?? 0],
             ["Города", overview.places.city ?? 0], ["Аэропорты", overview.places.airport ?? 0],
             ["Отметки на карте", accounts.reduce((total, account) => total + account.marks, 0)],
+            ["Закладки", accounts.reduce((total, account) => total + account.bookmarks, 0)],
             ["Запланировано", overview.planned_trips], ["Завершено", overview.completed_trips],
           ]} />
         </section>
