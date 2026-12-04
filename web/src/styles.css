@@ -78,10 +78,11 @@ a { color: inherit; }
   font-size: .89rem;
 }
 .view-switch button { padding: 2px 14px; }
-.view-switch button[aria-pressed="true"] { color: var(--text); font-weight: 650; }
+.view-switch button[aria-pressed="true"],
+.profile-button[aria-pressed="true"] { color: var(--text); font-weight: 650; }
 .view-switch button:hover, .projection button:hover { color: var(--text); background: var(--wash); }
 .account { display: flex; align-items: center; align-self: stretch; justify-self: end; gap: 12px; position: relative; }
-.owner { color: var(--muted); font-size: .85rem; }
+.owner { font-size: .89rem; }
 .profile-button {
   display: inline-flex;
   align-items: center;
@@ -95,7 +96,8 @@ a { color: inherit; }
   background: transparent;
   color: var(--muted);
 }
-.profile-button:hover, .profile-button[aria-pressed="true"] { color: var(--text); background: var(--wash); }
+.profile-button:hover { color: var(--text); }
+.profile-button:not([aria-pressed]):hover { background: var(--wash); }
 .icon-button {
   display: inline-grid;
   place-items: center;
