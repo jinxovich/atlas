@@ -90,6 +90,8 @@ class Visit(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     place_id: Mapped[str] = mapped_column(ForeignKey("places.id"), index=True)
     date: Mapped[str | None] = mapped_column(String(10))
+    end_date: Mapped[str | None] = mapped_column(String(10))
+    note: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

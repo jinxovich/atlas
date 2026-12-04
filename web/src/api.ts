@@ -13,9 +13,14 @@ export interface Place {
   code: string | null;
 }
 
-export interface Visit {
-  id: string;
+export interface VisitDetails {
   date: string | null;
+  end_date: string | null;
+  note: string | null;
+}
+
+export interface Visit extends VisitDetails {
+  id: string;
 }
 
 export interface JournalEntry {

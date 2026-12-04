@@ -3,11 +3,11 @@ import {
   CircleUserRound, Flag, Pencil, Plane,
   Plus, Search, Trash2, X,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AtlasMap } from "./AtlasMap";
 import { AtlasHeader, Notice, type AtlasView } from "./AtlasChrome";
 import { AssistantPanel } from "./AssistantPanel";
-import { api, emptyJournal, placeCountryName, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
+import { api, emptyJournal, placeCountryName, placeName, RequestError, type Journal, type Kind, type Place, type VisitDetails } from "./api";
 import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
 import type { EntryGuide, PassportCountry } from "./entry";
@@ -17,6 +17,7 @@ import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
 import type { Trip } from "./trip";
+import { visitDraft, VisitEditor, type DraftVisit } from "./VisitEditor";
 
 const allKinds = Object.keys(kinds) as Kind[];
 
@@ -33,8 +34,6 @@ function dateText(date: string | null) {
   };
   return new Intl.DateTimeFormat("ru", options).format(new Date(date.length === 7 ? date + "-01" : date));
 }
-
-interface DraftVisit { id: string; date: string; isNew: boolean }
 
 export default function Dashboard({ username, onExpired }: { username: string; onExpired: () => void }) {
   const [journal, setJournal] = useState(emptyJournal);
@@ -247,18 +246,17 @@ export default function Dashboard({ username, onExpired }: { username: string; o
     void mutate("/journal/marks/" + encodeURIComponent(id), { method: marked ? "DELETE" : "PUT" });
   }
 
-  async function saveVisit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!draft || !selected) return;
-    const { id, date, isNew } = draft;
+  async function saveVisit(details: VisitDetails) {
+    if (!draft || !selected || pending) return;
+    const { id, isNew } = draft;
     const path = isNew
       ? "/journal/places/" + encodeURIComponent(selected.id) + "/visits"
       : "/journal/visits/" + id;
     const saved = await mutate(path, {
       method: isNew ? "POST" : "PATCH",
-      body: JSON.stringify({ ...(isNew ? { id } : {}), date: date.trim() || null }),
+      body: JSON.stringify({ ...details, ...(isNew ? { id } : {}) }),
     });
-    if (saved) setDraft(null);
+    if (saved) setDraft((current) => current === draft ? null : current);
   }
 
   async function signOut() {
@@ -296,10 +294,6 @@ export default function Dashboard({ username, onExpired }: { username: string; o
     if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
-  function edit(visit: Visit) {
-    setDraft({ id: visit.id, date: visit.date ?? "", isNew: false });
-  }
-
   const entry = journal.entries.find(({ place }) => place.id === selected?.id);
   const visited = new Set(journal.visited_ids);
   const list = view === "journal"
@@ -313,35 +307,29 @@ export default function Dashboard({ username, onExpired }: { username: string; o
   const visits = selected && <>
     <div className="visits-heading"><h3>Визиты</h3>
       <button className="light-button" disabled={pending}
-        onClick={() => setDraft({ id: crypto.randomUUID(), date: "", isNew: true })}>
+        onClick={() => setDraft(visitDraft())}>
         <Plus size={16} /> Добавить
       </button>
     </div>
-    {draft && <form className="visit-form" onSubmit={saveVisit}>
-      <label>Дата визита
-        <input autoFocus value={draft.date} placeholder="ГГГГ, ГГГГ-ММ или ГГГГ-ММ-ДД" maxLength={10}
-          onChange={(event) => setDraft({ ...draft, date: event.target.value })} />
-      </label>
-      <div className="visit-form-actions">
-        <button className="secondary" disabled={pending} type="submit">Сохранить</button>
-        <button className="icon-button" aria-label="Отменить" disabled={pending} type="button"
-          onClick={() => setDraft(null)}><X size={18} /></button>
-      </div>
-    </form>}
+    {draft && <VisitEditor draft={draft} pending={pending}
+      onChange={setDraft} onSave={saveVisit} onCancel={() => setDraft(null)} />}
     {!!entry?.visits.length ? (
       <ul className="visit-list">
-        {entry.visits.map((visit) => (
-          <li key={visit.id}>
-            <CalendarDays size={16} /><span>{dateText(visit.date)}</span>
-            <button className="icon-button" aria-label={"Изменить визит " + dateText(visit.date)}
-              disabled={pending} onClick={() => edit(visit)}><Pencil size={15} /></button>
-            <button className="icon-button delete" aria-label={"Удалить визит " + dateText(visit.date)}
+        {entry.visits.map((visit) => {
+          const start = dateText(visit.date);
+          const dates = visit.end_date && visit.date !== visit.end_date ? start + " — " + dateText(visit.end_date) : start;
+          return <li key={visit.id}>
+            <CalendarDays size={16} />
+            <span className="visit-summary">{dates}{visit.note && <small>{visit.note}</small>}</span>
+            <button className="icon-button" aria-label={"Изменить визит " + dates}
+              disabled={pending} onClick={() => setDraft(visitDraft(visit))}><Pencil size={15} /></button>
+            <button className="icon-button delete" aria-label={"Удалить визит " + dates}
               disabled={pending} onClick={async () => {
                 const removed = await mutate("/journal/visits/" + visit.id, { method: "DELETE" });
                 if (removed && draft?.id === visit.id) setDraft(null);
               }}><Trash2 size={15} /></button>
-          </li>
-        ))}
+          </li>;
+        })}
       </ul>
     ) : !draft && <p className="empty">Для этого места ещё нет записей о визитах.</p>}
   </>;
