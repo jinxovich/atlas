@@ -30,7 +30,7 @@
 }
 .country-heading .country-flag { width: 44px; height: 33px; border-radius: 6px; }
 .country-heading h1 {
-  font: 400 clamp(1.5rem, 3.5vw, 2rem)/1.12 var(--serif);
+  font: 600 clamp(1.5rem, 3.5vw, 2rem)/1.12 var(--font-ui);
   letter-spacing: -.035em;
   overflow-wrap: anywhere;
 }
