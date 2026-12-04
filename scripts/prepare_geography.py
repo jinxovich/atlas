@@ -31,6 +31,20 @@ AIRPORT_TYPES = {
     "seaplane_base",
     "closed",
 }
+# GeoNames codes with no corresponding Natural Earth country. Keep these labels
+# separate from the catalog links used to look up entry rules.
+TERRITORY_COUNTRIES = {
+    "BQ": "NL",
+    "CC": "AU",
+    "CX": "AU",
+    "GF": "FR",
+    "GP": "FR",
+    "MQ": "FR",
+    "RE": "FR",
+    "SJ": "NO",
+    "TK": "NZ",
+    "YT": "FR",
+}
 
 
 def download_sources(directory: Path) -> None:
@@ -76,6 +90,7 @@ def place(
     local="",
     code="",
     country=None,
+    territory_country_name=None,
     region=None,
     aliases=(),
     importance=0,
@@ -91,6 +106,7 @@ def place(
         "name_local": local[:250] if local and local != name else None,
         "search_text": " ".join(terms)[:3000] + " ",
         "country_id": country,
+        "territory_country_name": territory_country_name,
         "region_id": region,
         "latitude": round(float(latitude), 5),
         "longitude": round(float(longitude), 5),
@@ -182,14 +198,22 @@ def russian_names(path: Path) -> tuple[dict[str, str], dict[str, str]]:
     return by_id, by_icao
 
 
-def city_rows(path, countries, regions, region_tree, admin_codes, local_names):
+def city_rows(
+    path, countries, regions, region_tree, admin_codes, local_names, country_names
+):
     with ZipFile(path) as archive, archive.open("cities500.txt") as source:
         for line in io.TextIOWrapper(source, encoding="utf-8"):
             row = line.rstrip("\r\n").split("\t")
             if len(row) < 19:
                 continue
             identifier, name, ascii_name, alternative_names = row[:4]
-            country = countries.get(row[8])
+            country_code = row[8]
+            country = countries.get(country_code)
+            territory_country_name = (
+                country_names.get(TERRITORY_COUNTRIES.get(country_code, ""))
+                if country is None
+                else None
+            )
             point = Point(float(row[5]), float(row[4]))
             region = None
             if country:
@@ -198,7 +222,7 @@ def city_rows(path, countries, regions, region_tree, admin_codes, local_names):
                     if candidate["country_id"] == country:
                         region = candidate["id"]
                         break
-                region = region or admin_codes.get(f"{row[8]}.{row[10]}")
+                region = region or admin_codes.get(f"{country_code}.{row[10]}")
             aliases = alternative_names.split(",")
             yield place(
                 f"city:{identifier}",
@@ -208,6 +232,7 @@ def city_rows(path, countries, regions, region_tree, admin_codes, local_names):
                 row[5],
                 local=local_names.get(identifier, ""),
                 country=country,
+                territory_country_name=territory_country_name,
                 region=region,
                 aliases=(ascii_name, *aliases),
                 importance=int(row[14] or 0) + 1,
@@ -261,6 +286,7 @@ def build(directory: Path, output: Path) -> None:
     local_names, airport_names = russian_names(directory / "alternateNamesV2.zip")
     countries: dict[str, str] = {}
     by_iso: dict[str, str] = {}
+    country_names: dict[str, str] = {}
     by_airport_region: dict[str, str] = {}
     by_geonames_region: dict[str, str] = {}
     regions, region_geometries = [], []
@@ -298,8 +324,12 @@ def build(directory: Path, output: Path) -> None:
                 importance=2_000_000_000 + int(row.get("pop_est") or 0),
             )
             countries[admin] = item["id"]
-            if iso:
+            # Several territories share the ISO code of the country that administers them.
+            if iso and (
+                iso not in by_iso or admin == first_value(row, "iso_a3_eh", "iso_a3")
+            ):
                 by_iso[iso] = item["id"]
+                country_names[iso] = item["name_local"] or item["name"]
             save(item)
             country_features.append(
                 feature(item, geometry, first_value(row, "continent"))
@@ -350,6 +380,7 @@ def build(directory: Path, output: Path) -> None:
             tree,
             by_geonames_region,
             local_names,
+            country_names,
         ):
             save(item)
         for item in airport_rows(

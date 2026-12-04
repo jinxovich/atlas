@@ -311,6 +311,36 @@ def test_search_can_return_countries_and_cities_together(app):
         assert [place["id"] for place in city.json()] == ["city:NYC"]
 
 
+def test_city_and_region_country_labels_in_search_details_and_journal(app):
+    with Session(app.state.engine) as db:
+        usa = db.get(Place, "country:USA")
+        usa.name, usa.name_local = "United States", "США"
+        mamoudzou = place("city:MAM", "city", "Мамудзу")
+        mamoudzou.territory_country_name = "Франция"
+        db.add(mamoudzou)
+        db.commit()
+
+    country_names = {"city:NYC": "США", "region:NY": "США", "city:MAM": "Франция"}
+    with TestClient(app) as client:
+        assert log_in(client).status_code == 200
+        results = client.get("/api/places", params={"kind": ["city", "region"]}).json()
+        assert {
+            place["id"]: place["country_name"] for place in results
+        } == country_names
+
+        for place_id, country_name in country_names.items():
+            detail = client.get(f"/api/places/{place_id}").json()
+            assert detail["country_name"] == country_name
+            assert client.put(f"/api/journal/marks/{place_id}").status_code == 204
+
+        journal = client.get("/api/journal").json()
+        assert {
+            entry["place"]["id"]: entry["place"]["country_name"]
+            for entry in journal["entries"]
+            if entry["marked"]
+        } == country_names
+
+
 def test_country_places_list_and_search_only_the_selected_category(app):
     with Session(app.state.engine) as db:
         db.add_all(

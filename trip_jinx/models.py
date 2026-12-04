@@ -13,8 +13,10 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    select,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
 
 
 class Base(DeclarativeBase):
@@ -36,12 +38,25 @@ class Place(Base):
     name_local: Mapped[str | None] = mapped_column(String(250))
     search_text: Mapped[str] = mapped_column(Text)
     country_id: Mapped[str | None] = mapped_column(ForeignKey("places.id"), index=True)
+    territory_country_name: Mapped[str | None] = mapped_column(String(250))
     region_id: Mapped[str | None] = mapped_column(ForeignKey("places.id"), index=True)
     latitude: Mapped[float] = mapped_column(Float)
     longitude: Mapped[float] = mapped_column(Float)
     code: Mapped[str | None] = mapped_column(String(24))
     scheduled_iata: Mapped[str | None] = mapped_column(String(3), index=True)
     importance: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+_country = Place.__table__.alias("place_country")
+Place.country_name = column_property(
+    func.coalesce(
+        select(func.coalesce(func.nullif(_country.c.name_local, ""), _country.c.name))
+        .where(_country.c.id == Place.country_id)
+        .correlate_except(_country)
+        .scalar_subquery(),
+        Place.territory_country_name,
+    )
+)
 
 
 class Account(Base):
