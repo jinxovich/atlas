@@ -1,7 +1,8 @@
-import { ArrowDownAZ, ArrowLeft, CalendarDays, Check, Flag, Plane, Search, X } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, Flag, Plane, Search, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, placeName, type Journal, type Kind, type Place } from "./api";
 import { CountryFlag, kinds, PlaceIcon } from "./PlaceIcon";
+import { SelectField } from "./SelectField";
 import "./CountryPanel.css";
 
 type CountryPlaceKind = Exclude<Kind, "country">;
@@ -20,10 +21,11 @@ interface CountryPlacesPage {
 const countryKinds = ["city", "region", "airport"] as const;
 const placeholders = { city: "Название города", region: "Название региона", airport: "Название или код аэропорта" };
 const numbers = new Intl.NumberFormat("ru");
+const regionNames = new Intl.Collator("ru");
 
 interface PlaceListProps {
   browse: CountryBrowse;
-  sortByRegion: boolean;
+  regionId: string;
   visited: Set<string>;
   marked: Set<string>;
   count: number;
@@ -33,7 +35,41 @@ interface PlaceListProps {
   showError: (error: unknown, display: (message: string) => void) => void;
 }
 
-function CountryPlaceList({ browse, sortByRegion, visited, marked, count, pending, onPick, onMark, showError }: PlaceListProps) {
+interface RegionFilterProps extends Pick<PlaceListProps, "showError"> {
+  countryId: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+function CountryRegionFilter({ countryId, value, onChange, showError }: RegionFilterProps) {
+  const [regions, setRegions] = useState<{ id: string; name: string }[]>([]);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    api<{ id: string; name: string }[]>(`/places/${encodeURIComponent(countryId)}/regions`, { signal: controller.signal })
+      .then((items) => {
+        if (!controller.signal.aborted) setRegions(items.sort((a, b) => regionNames.compare(a.name, b.name)));
+      })
+      .catch((failure) => { if (!controller.signal.aborted) showError(failure, setError); });
+    return () => controller.abort();
+  }, [countryId, retry, showError]);
+
+  if (error) return <div className="country-load-error" role="alert">
+    <p>{error}</p>
+    <button type="button" className="light-button" onClick={() => setRetry((current) => current + 1)}>Повторить загрузку регионов</button>
+  </div>;
+  if (!regions.length) return null;
+
+  return <div className="country-region-filter">
+    <SelectField label="Регион" value={value} onChange={onChange} searchable={regions.length > 8}
+      options={[{ value: "", label: "Все регионы" }, ...regions.map(({ id, name }) => ({ value: id, label: name }))]} />
+  </div>;
+}
+
+function CountryPlaceList({ browse, regionId, visited, marked, count, pending, onPick, onMark, showError }: PlaceListProps) {
   const { country: { id }, kind, query } = browse;
   const [page, setPage] = useState<CountryPlacesPage | null>(null);
   const [offset, setOffset] = useState(0);
@@ -47,7 +83,7 @@ function CountryPlaceList({ browse, sortByRegion, visited, marked, count, pendin
     setError("");
     const timeout = window.setTimeout(async () => {
       const params = new URLSearchParams({ kind, q: query, offset: String(offset) });
-      if (sortByRegion) params.set("sort", "region");
+      if (regionId) params.set("region_id", regionId);
       try {
         const next = await api<CountryPlacesPage>(`/places/${encodeURIComponent(id)}/children?${params}`, {
           signal: controller.signal,
@@ -62,7 +98,7 @@ function CountryPlaceList({ browse, sortByRegion, visited, marked, count, pendin
       }
     }, !offset && query ? 160 : 0);
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [id, kind, query, sortByRegion, offset, retry, showError]);
+  }, [id, kind, query, regionId, offset, retry, showError]);
 
   return <>
     {!!page?.total && !query && <div className="country-progress">
@@ -94,7 +130,7 @@ function CountryPlaceList({ browse, sortByRegion, visited, marked, count, pendin
       <button type="button" className="light-button" onClick={() => setRetry((value) => value + 1)}>Повторить</button>
     </div> : loading ? <p className="empty" role="status">{query ? "Ищу места…" : "Загружаю список…"}</p>
       : page && (page.total === 0
-        ? <p className="empty">{query ? "Подходящих мест нет." : "В каталоге пока нет мест этого типа."}</p>
+        ? <p className="empty">{query || regionId ? "Подходящих мест нет." : "В каталоге пока нет мест этого типа."}</p>
         : page.items.length < page.total && <button type="button" className="secondary country-more"
           onClick={() => setOffset(page.items.length)}>Показать ещё</button>)}
   </>;
@@ -113,19 +149,23 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
   onMark, showError, visits }: Props) {
   const { country, kind, query } = browse;
   const [visitsOpen, setVisitsOpen] = useState(false);
-  const [sortByRegion, setSortByRegion] = useState(false);
+  const [regionId, setRegionId] = useState("");
+  const selectedRegion = kind === "region" ? "" : regionId;
   const visited = new Set(journal.visited_ids);
   const marked = new Set<string>();
   const counts = { city: 0, region: 0, airport: 0 };
+  let visitedInRegion = 0;
   for (const entry of journal.entries) {
     const { place } = entry;
     if (entry.marked) marked.add(place.id);
-    if (place.atlas_listed !== false && place.kind !== "country" && place.country_id === country.id) counts[place.kind] += 1;
+    if (place.atlas_listed !== false && place.kind !== "country" && place.country_id === country.id) {
+      counts[place.kind] += 1;
+      if (selectedRegion && place.kind === kind && place.region_id === selectedRegion) visitedInRegion += 1;
+    }
   }
   const isMarked = marked.has(country.id);
   const isVisited = visited.has(country.id);
   const search = query.trim();
-  const regionOrder = sortByRegion && kind !== "region";
 
   return <section className="country-panel">
     <header className="country-header">
@@ -162,10 +202,10 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
       {query && <button type="button" className="icon-button" aria-label="Очистить поиск по стране"
         onClick={() => onBrowseChange(kind, "")}><X size={16} /></button>}
     </label>
-    {kind !== "region" && <button type="button" className="country-sort" aria-pressed={sortByRegion}
-      onClick={() => setSortByRegion((value) => !value)}><ArrowDownAZ size={16} />По регионам</button>}
-    <CountryPlaceList key={`${kind}:${regionOrder}:${search}`} browse={{ ...browse, query: search }}
-      sortByRegion={regionOrder} visited={visited} marked={marked} count={counts[kind]} pending={pending}
+    {kind !== "region" && <CountryRegionFilter countryId={country.id} value={regionId} onChange={setRegionId}
+      showError={showError} />}
+    <CountryPlaceList key={JSON.stringify([kind, selectedRegion, search])} browse={{ ...browse, query: search }}
+      regionId={selectedRegion} visited={visited} marked={marked} count={selectedRegion ? visitedInRegion : counts[kind]} pending={pending}
       onPick={onPick} onMark={onMark} showError={showError} />
   </section>;
 }

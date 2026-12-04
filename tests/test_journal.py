@@ -416,7 +416,7 @@ def test_country_places_list_and_search_only_the_selected_category(app):
 
 
 @pytest.mark.parametrize("kind", ["city", "airport"])
-def test_country_places_sort_by_localized_region_before_pagination(app, kind):
+def test_country_places_filter_by_region_before_pagination(app, kind):
     country = "country:USA"
     with Session(app.state.engine) as db:
         db.get(Place, "region:NY").name_local = "Атлантический регион"
@@ -436,17 +436,25 @@ def test_country_places_sort_by_localized_region_before_pagination(app, kind):
 
     with TestClient(app) as client:
         assert log_in(client).status_code == 200
-        params = {"kind": kind, "q": "port", "sort": "region", "limit": 1}
-        for offset, suffix in enumerate(("B", "D", "A", "C")):
+        regions = client.get(f"/api/places/{country}/regions").json()
+        assert {region["id"]: region["name"] for region in regions} == {
+            "region:NY": "Атлантический регион",
+            "region:WEST": "Западный регион",
+        }
+        params = {"kind": kind, "q": "port", "region_id": "region:NY", "limit": 1}
+        for offset, suffix in enumerate(("B", "D")):
             response = client.get(
                 f"/api/places/{country}/children", params={**params, "offset": offset}
             )
             assert response.status_code == 200
             page = response.json()
-            assert page["total"] == 4
+            assert page["total"] == 2
             assert [item["place"]["id"] for item in page["items"]] == [
                 f"{kind}:{suffix}"
             ]
+        assert client.get(
+            f"/api/places/{country}/children", params={**params, "q": "port a"}
+        ).json() == {"items": [], "total": 0}
 
 
 def test_accounts_have_independent_marks_and_visit_ids(app):

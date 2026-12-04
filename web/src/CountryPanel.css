@@ -116,23 +116,11 @@
 .country-tabs button span { color: var(--accent); font-size: .68rem; font-variant-numeric: tabular-nums; }
 .country-search { margin-bottom: 12px; border-radius: 10px; }
 .country-search input::-webkit-search-cancel-button { display: none; }
-.country-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  margin-bottom: 9px;
-  padding: 4px 10px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--plain);
-  color: var(--muted);
-  font-size: .81rem;
-  font-weight: 650;
-}
-.country-sort:hover,
-.country-sort[aria-pressed="true"] { border-color: var(--control-rule); color: var(--accent-strong); }
-.country-sort[aria-pressed="true"] { background: var(--selection); }
+.country-region-filter { margin-bottom: 12px; }
+.country-region-filter label { color: var(--muted); font-size: .78rem; }
+.country-region-filter .select-trigger { border-radius: 10px; }
+.country-region-filter .select-trigger span { overflow-wrap: normal; }
+.country-region-filter .select-trigger svg { flex: none; }
 .country-progress {
   display: grid;
   gap: 5px;
