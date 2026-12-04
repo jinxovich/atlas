@@ -324,7 +324,10 @@ def build(directory: Path, output: Path) -> None:
                 importance=2_000_000_000 + int(row.get("pop_est") or 0),
             )
             countries[admin] = item["id"]
-            if iso:
+            # Several territories share the ISO code of the country that administers them.
+            if iso and (
+                iso not in by_iso or admin == first_value(row, "iso_a3_eh", "iso_a3")
+            ):
                 by_iso[iso] = item["id"]
                 country_names[iso] = item["name_local"] or item["name"]
             save(item)
