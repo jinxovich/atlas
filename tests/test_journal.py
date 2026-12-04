@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 from sqlalchemy.orm import Session
 
-from trip_jinx import assistant, assistant_tools, entry, flight_search
+from trip_jinx import assistant, assistant_tools, auth, entry, flight_search
 from trip_jinx.auth import COOKIE, password_hasher, token_hash
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
@@ -731,6 +731,44 @@ def test_access_and_session_revocation(app):
         assert client.post("/api/auth/logout").status_code == 204
         client.cookies.set("trip_jinx_session", cookie)
         assert client.get("/api/journal").status_code == 401
+
+
+@pytest.mark.parametrize("username", ["jinx", "unknown"])
+def test_login_limit_follows_username_across_addresses(app, monkeypatch, username):
+    now = 100.0
+    monkeypatch.setattr(auth, "monotonic", lambda: now)
+
+    for index in range(5):
+        with TestClient(app, client=(f"192.0.2.{index + 1}", 5000)) as client:
+            response = log_in(client, username, "wrong")
+            assert response.status_code == 401
+            assert response.json() == {"detail": "Проверь логин и пароль."}
+
+    with TestClient(app, client=("192.0.2.6", 5000)) as client:
+        response = log_in(client, username, PASSWORD)
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "300"
+
+        assert log_in(client, "traveler", GUEST_PASSWORD).status_code == 200
+        now += 299.5
+        response = log_in(client, username, PASSWORD)
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "1"
+
+        now += 0.5
+        assert log_in(client, username, PASSWORD).status_code == (
+            200 if username == "jinx" else 401
+        )
+
+
+def test_login_address_limit_survives_success_and_username_changes(app):
+    with TestClient(app) as client:
+        for index in range(4):
+            assert log_in(client, f"unknown-{index}", "wrong").status_code == 401
+        assert log_in(client).status_code == 200
+        for index in range(4, 7):
+            assert log_in(client, f"unknown-{index}", "wrong").status_code == 401
+        assert log_in(client, "traveler", GUEST_PASSWORD).status_code == 429
 
 
 def test_owner_can_create_accounts_and_track_successful_logins(app):

@@ -1,4 +1,4 @@
-import { ArrowUpRight, LoaderCircle } from "lucide-react";
+import { ArrowRight, LoaderCircle, Luggage, Map, Plane } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { Notice } from "./AtlasChrome";
@@ -32,17 +32,25 @@ function Login({ onLogin, onBack }: { onLogin: (account: AccountSession) => void
   }
   return (
     <main className="login-layout">
+      <div className="login-scene" aria-hidden="true">
+        <div className="login-route" />
+        <Luggage className="login-motif login-luggage" />
+        <Plane className="login-motif login-plane" />
+      </div>
       <div className="login-card">
-        <h1>Личный атлас</h1>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} aria-label="Вход" aria-busy={pending}>
           <label>Логин<input name="username" autoComplete="username" required maxLength={80} /></label>
           <label>Пароль<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
-          {error && <Notice>{error}</Notice>}
+          {error && <div role="alert"><Notice>{error}</Notice></div>}
           <button className="primary" type="submit" disabled={pending}>
-            {pending ? <LoaderCircle className="spin" size={18} /> : <ArrowUpRight size={18} />} Войти
+            {pending ? <LoaderCircle className="spin" size={18} /> : <ArrowRight size={18} />} Войти
           </button>
         </form>
-        <button className="light-button login-back" type="button" onClick={onBack}>Смотреть без аккаунта</button>
+        <div className="login-guest">
+          <button className="light-button login-back" type="button" onClick={onBack}>
+            <Map size={17} aria-hidden="true" /> Смотреть без аккаунта
+          </button>
+        </div>
       </div>
     </main>
   );
