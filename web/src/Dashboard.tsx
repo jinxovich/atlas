@@ -1,6 +1,6 @@
 import {
   ArrowLeft, CalendarDays, Check, ChevronRight,
-  CircleUserRound, Flag, Layers3, MapPin, Pencil, Plane,
+  CircleUserRound, Flag, Pencil, Plane,
   Plus, Search, Trash2, X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -8,27 +8,18 @@ import { AtlasMap } from "./AtlasMap";
 import { AtlasHeader, Notice, type AtlasView } from "./AtlasChrome";
 import { AssistantPanel } from "./AssistantPanel";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
+import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
 import type { DestinationRule, EntryGuide, PassportCountry } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 import { scrollBehavior, useContentEntrance } from "./motion";
+import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
 import type { Trip } from "./trip";
 
-const kinds = {
-  country: { label: "Страны", singular: "Страна", icon: Flag },
-  region: { label: "Регионы", singular: "Регион", icon: Layers3 },
-  city: { label: "Города", singular: "Город", icon: MapPin },
-  airport: { label: "Аэропорты", singular: "Аэропорт", icon: Plane },
-};
 const allKinds = Object.keys(kinds) as Kind[];
 const noEntryRules: DestinationRule[] = [];
-
-function PlaceIcon({ kind }: { kind: Kind }) {
-  const Icon = kinds[kind].icon;
-  return <span className={"place-icon " + kind}><Icon size={17} /></span>;
-}
 
 function dateText(date: string | null) {
   if (!date) return "Без даты";
@@ -57,6 +48,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
   const [guideRetry, setGuideRetry] = useState(0);
   const [places, setPlaces] = useState<Place[]>([]);
   const [selected, setSelected] = useState<Place | null>(null);
+  const [countryBrowse, setCountryBrowse] = useState<CountryBrowse | null>(null);
   const [showFlights, setShowFlights] = useState(false);
   const [flightOrigin, setFlightOrigin] = useState<FlightAirport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -188,9 +180,16 @@ export default function Dashboard({ username, onExpired }: { username: string; o
   function choose(place: Place, scrollToDetails = true) {
     ++pickVersion.current;
     setSelected(place);
+    setCountryBrowse((current) => {
+      if (place.kind === "country") {
+        return current?.country.id === place.id ? current : { country: place, kind: "city", query: "" };
+      }
+      return current?.country.id === place.country_id ? current : null;
+    });
     setDraft(null);
     setNotice("");
     if (place.kind === "region") setShowFlights(false);
+    sidePanel.current?.scrollTo(0, 0);
     if (scrollToDetails) showPanelOnMobile();
   }
 
@@ -198,8 +197,16 @@ export default function Dashboard({ username, onExpired }: { username: string; o
     ++pickVersion.current;
     cancelAnimationFrame(panelScroll.current);
     setSelected(null);
+    setCountryBrowse(null);
     setDraft(null);
     setShowFlights(false);
+  }
+
+  function returnToBrowse() {
+    resetSelection();
+    setNotice("");
+    sidePanel.current?.scrollTo(0, 0);
+    showPanelOnMobile();
   }
 
   function openFlights() {
@@ -231,6 +238,10 @@ export default function Dashboard({ username, onExpired }: { username: string; o
     } finally {
       setPending(false);
     }
+  }
+
+  function toggleMark(id: string, marked: boolean) {
+    void mutate("/journal/marks/" + encodeURIComponent(id), { method: marked ? "DELETE" : "PUT" });
   }
 
   async function saveVisit(event: FormEvent<HTMLFormElement>) {
@@ -293,6 +304,44 @@ export default function Dashboard({ username, onExpired }: { username: string; o
     : places;
   const savedTurns = new Set((trips ?? []).flatMap(({ assistant_turn_id: id }) => id ? [id] : []));
   const assistantLauncher = view === "places";
+  const countryOpen = !showFlights && selected?.kind === "country" && (view === "places" || view === "journal");
+  const parentCountryId = selected?.country_id;
+  const backLabel = view === "journal" ? "Журнал" : "К поиску";
+  const visits = selected && <>
+    <div className="visits-heading"><h3>Визиты</h3>
+      <button className="light-button" disabled={pending}
+        onClick={() => setDraft({ id: crypto.randomUUID(), date: "", isNew: true })}>
+        <Plus size={16} /> Добавить
+      </button>
+    </div>
+    {draft && <form className="visit-form" onSubmit={saveVisit}>
+      <label>Дата визита
+        <input autoFocus value={draft.date} placeholder="ГГГГ, ГГГГ-ММ или ГГГГ-ММ-ДД" maxLength={10}
+          onChange={(event) => setDraft({ ...draft, date: event.target.value })} />
+      </label>
+      <div className="visit-form-actions">
+        <button className="secondary" disabled={pending} type="submit">Сохранить</button>
+        <button className="icon-button" aria-label="Отменить" disabled={pending} type="button"
+          onClick={() => setDraft(null)}><X size={18} /></button>
+      </div>
+    </form>}
+    {!!entry?.visits.length ? (
+      <ul className="visit-list">
+        {entry.visits.map((visit) => (
+          <li key={visit.id}>
+            <CalendarDays size={16} /><span>{dateText(visit.date)}</span>
+            <button className="icon-button" aria-label={"Изменить визит " + dateText(visit.date)}
+              disabled={pending} onClick={() => edit(visit)}><Pencil size={15} /></button>
+            <button className="icon-button delete" aria-label={"Удалить визит " + dateText(visit.date)}
+              disabled={pending} onClick={async () => {
+                const removed = await mutate("/journal/visits/" + visit.id, { method: "DELETE" });
+                if (removed && draft?.id === visit.id) setDraft(null);
+              }}><Trash2 size={15} /></button>
+          </li>
+        ))}
+      </ul>
+    ) : !draft && <p className="empty">Для этого места ещё нет записей о визитах.</p>}
+  </>;
 
   return (
     <main className="dashboard">
@@ -301,7 +350,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
           onClick={() => switchView("profile")}><CircleUserRound size={20} /><span className="owner">{username}</span></button>
       </AtlasHeader>
 
-      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}`}>
+      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Профиль" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
           {view === "profile" ? <ProfilePanel username={username} signingOut={pending} notice={notice}
@@ -311,7 +360,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
             onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
-              onBack={() => setShowFlights(false)} showError={showError} />
+              onBack={() => { setShowFlights(false); showPanelOnMobile(); }} showError={showError} />
           ) : view === "entry" ? <>
             {notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
             <EntryPanel passport={passportOverride || guide?.passport || ""} onPassport={(value) => {
@@ -323,7 +372,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
               query={entryQuery} onQuery={setEntryQuery}
               results={places} searching={loading} searchError={searchError} />
           </> : <>
-          <div className="panel-head">
+          {!countryOpen && <div className="panel-head">
             <h1>{view === "journal" ? "Журнал" : "Мой атлас"}</h1>
             <div className="stats" aria-label="Посещённые места">
               {allKinds.map((category) => (
@@ -334,62 +383,38 @@ export default function Dashboard({ username, onExpired }: { username: string; o
                 </button>
               ))}
             </div>
-          </div>
+          </div>}
 
           {notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
-          {selected ? (
+          {countryOpen && countryBrowse ? (
+            <CountryPanel key={countryBrowse.country.id} browse={countryBrowse} journal={journal} pending={pending}
+              onBrowseChange={(kind, query) => setCountryBrowse({ ...countryBrowse, kind, query })}
+              onBack={returnToBrowse} backLabel={backLabel} onFlights={openFlights} onPick={choose}
+              onMark={toggleMark} showError={showError} visits={visits} />
+          ) : selected ? (
             <div className="detail" key={selected.id}>
-              <button className="light-button back" onClick={resetSelection}><ArrowLeft size={16} />
-                {view === "journal" ? "Журнал" : "К поиску"}
-              </button>
+              <div className="detail-navigation">
+                <button className="light-button" onClick={countryBrowse ? () => choose(countryBrowse.country) : returnToBrowse}>
+                  <ArrowLeft size={16} />{countryBrowse ? placeName(countryBrowse.country) : backLabel}
+                </button>
+                {!countryBrowse && parentCountryId && <button className="light-button" onClick={() => void pick(parentCountryId)}>
+                  <Flag size={16} /> Открыть страну
+                </button>}
+              </div>
               <div className="detail-title">
-                <PlaceIcon kind={selected.kind} />
+                <PlaceIcon place={selected} />
                 <div><p>{kinds[selected.kind].singular}{selected.code && " · " + selected.code}</p>
                   <h2>{placeName(selected)}</h2></div>
               </div>
               <button className={entry?.marked ? "secondary marked" : "primary"}
                 disabled={pending} aria-pressed={Boolean(entry?.marked)}
-                onClick={() => mutate("/journal/marks/" + encodeURIComponent(selected.id), {
-                  method: entry?.marked ? "DELETE" : "PUT",
-                })}>
+                onClick={() => toggleMark(selected.id, Boolean(entry?.marked))}>
                 {entry?.marked ? <Check size={18} /> : <Plus size={18} />}
                 {entry?.marked ? "Снять отметку" : visited.has(selected.id) ? "Отметить отдельно" : "Отметить посещение"}
               </button>
               {selected.kind !== "region" && <button className="secondary place-flights" type="button"
                 onClick={openFlights}><Plane size={17} /> Авиабилеты</button>}
-              <div className="visits-heading"><h3>Визиты</h3>
-                <button className="light-button" disabled={pending}
-                  onClick={() => setDraft({ id: crypto.randomUUID(), date: "", isNew: true })}>
-                  <Plus size={16} /> Добавить
-                </button>
-              </div>
-              {draft && <form className="visit-form" onSubmit={saveVisit}>
-                <label>Дата визита
-                  <input autoFocus value={draft.date} placeholder="ГГГГ, ГГГГ-ММ или ГГГГ-ММ-ДД" maxLength={10}
-                    onChange={(event) => setDraft({ ...draft, date: event.target.value })} />
-                </label>
-                <div className="visit-form-actions">
-                  <button className="secondary" disabled={pending} type="submit">Сохранить</button>
-                  <button className="icon-button" aria-label="Отменить" disabled={pending} type="button"
-                    onClick={() => setDraft(null)}><X size={18} /></button>
-                </div>
-              </form>}
-              {!!entry?.visits.length ? (
-                <ul className="visit-list">
-                  {entry.visits.map((visit) => (
-                    <li key={visit.id}>
-                      <CalendarDays size={16} /><span>{dateText(visit.date)}</span>
-                      <button className="icon-button" aria-label={"Изменить визит " + dateText(visit.date)}
-                        disabled={pending} onClick={() => edit(visit)}><Pencil size={15} /></button>
-                      <button className="icon-button delete" aria-label={"Удалить визит " + dateText(visit.date)}
-                        disabled={pending} onClick={async () => {
-                          const removed = await mutate("/journal/visits/" + visit.id, { method: "DELETE" });
-                          if (removed && draft?.id === visit.id) setDraft(null);
-                        }}><Trash2 size={15} /></button>
-                    </li>
-                  ))}
-                </ul>
-              ) : !draft && <p className="empty">Для этого места ещё нет записей о визитах.</p>}
+              {visits}
             </div>
           ) : (
             <div className="browse">
@@ -415,7 +440,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
                     {list.map((place) => (
                       <li key={place.id}>
                         <button type="button" onClick={() => choose(place)}>
-                          <PlaceIcon kind={place.kind} />
+                          <PlaceIcon place={place} />
                           <span className="place-text"><strong>{placeName(place)}</strong>
                             <small>{kinds[place.kind].singular}{place.code && " · " + place.code}</small></span>
                           {visited.has(place.id) ? <Check className="visited-tick" size={17} /> : <ChevronRight size={16} />}
