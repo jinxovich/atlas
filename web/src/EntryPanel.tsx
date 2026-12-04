@@ -6,22 +6,23 @@ import { SelectField } from "./SelectField";
 
 interface Props {
   passport: string;
+  profilePassport?: boolean;
   onPassport: (passport: string) => void;
   passportCountries: PassportCountry[] | null;
-  passportError: string;
-  onRetryPassports: () => void;
+  passportError?: string;
+  onRetryPassports?: () => void;
   guide: EntryGuide | null;
   guideError: string;
   onRetry: () => void;
   selected: Place | null;
   onChoose: (place: Place) => void;
   onBack: () => void;
-  onFlights: () => void;
+  onFlights?: () => void;
   query: string;
   onQuery: (query: string) => void;
   results: Place[];
   searching: boolean;
-  searchError: string;
+  searchError?: string;
 }
 
 const dateFormat = new Intl.DateTimeFormat("ru", { dateStyle: "long", timeZone: "UTC" });
@@ -32,7 +33,7 @@ function ruleFor(place: Place, rules: Map<string, DestinationRule>) {
 }
 
 export function EntryPanel({
-  passport, onPassport, passportCountries, passportError, onRetryPassports,
+  passport, profilePassport = true, onPassport, passportCountries, passportError, onRetryPassports,
   guide, guideError, onRetry, selected, onChoose, onBack, onFlights,
   query, onQuery, results, searching, searchError,
 }: Props) {
@@ -48,10 +49,10 @@ export function EntryPanel({
       <h1>Условия въезда</h1>
       <p className="entry-scope">Туристическая поездка</p>
       <SelectField label="Страна паспорта" value={passport} searchable disabled={!passportCountries}
-        options={passportOptions(passportCountries, passport, "Из профиля")} onChange={onPassport} />
+        options={passportOptions(passportCountries, passport, profilePassport ? "Из профиля" : undefined)} onChange={onPassport} />
       {passportError && <div>
         <p className="entry-scope" role="alert">{passportError}</p>
-        <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>
+        {onRetryPassports && <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>}
       </div>}
     </div>
     {guideError && <div className="guide-error" role="alert">
@@ -85,7 +86,7 @@ export function EntryPanel({
         <p className="entry-summary">Для выбранного паспорта и направления сверь условия в IATA Travel Centre.</p>
       </>}
       <a className="travel-link" href={link} target="_blank" rel="noreferrer">Проверить маршрут в IATA<ArrowUpRight size={15} /></a>
-      {selected.kind !== "region" && <button className="secondary place-flights" type="button" onClick={onFlights}><Plane size={17} /> Авиабилеты</button>}
+      {onFlights && selected.kind !== "region" && <button className="secondary place-flights" type="button" onClick={onFlights}><Plane size={17} /> Авиабилеты</button>}
     </section> : <div className="browse entry-browse">
       <label className="search-box">
         <Search size={18} />

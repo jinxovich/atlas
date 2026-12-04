@@ -37,7 +37,7 @@ def create_app(
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.get("/api/health")
@@ -51,6 +51,7 @@ def create_app(
     app.include_router(profile.router)
     app.include_router(journal.router)
     app.include_router(entry.router)
+    app.include_router(entry.guest_router)
     app.include_router(flights.router)
     app.include_router(assistant.router)
     app.include_router(trips.router)

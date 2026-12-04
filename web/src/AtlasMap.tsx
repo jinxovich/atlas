@@ -45,7 +45,7 @@ function entryLand(fallback: string): ExpressionSpecification {
 
 function setPlaceState(map: MapLibre, id: string, state: object) {
   const source = id.startsWith("country:") ? "countries" : id.startsWith("region:") ? "regions" : null;
-  if (source) map.setFeatureState({ source, id }, state);
+  if (source && map.getSource(source)) map.setFeatureState({ source, id }, state);
 }
 
 function homeZoom(width: number) {
@@ -191,19 +191,26 @@ const style: StyleSpecification = {
   ],
 };
 
+const guestStyle: StyleSpecification = {
+  ...style,
+  sources: { grid: style.sources.grid, countries: style.sources.countries },
+  layers: style.layers.filter((layer) => !("source" in layer) || layer.source === "grid" || layer.source === "countries"),
+};
+
 interface Props {
-  journal: Journal;
+  journal?: Journal;
   selected: Place | null;
   onPick: (id: string) => void;
-  flightSelection: boolean;
+  flightSelection?: boolean;
   entryMode: boolean;
   entryRules?: DestinationRule[];
 }
 
-export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode, entryRules }: Props) {
+export function AtlasMap({ journal, selected, onPick, flightSelection = false, entryMode, entryRules }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
+  const guest = journal === undefined;
   const selectionMode = useRef({ entryMode, flightSelection });
   const entryTerritories = useRef(new Set<string>());
   const painted = useRef<string[]>([]);
@@ -224,12 +231,12 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
     let current: MapLibre;
     try {
       current = new MapLibre({
-        container: container.current, style, center: HOME, zoom: homeZoom(container.current.clientWidth),
+        container: container.current, style: guest ? guestStyle : style, center: HOME, zoom: homeZoom(container.current.clientWidth),
         minZoom: 0.5, maxZoom: 12, dragRotate: false, pitchWithRotate: false,
         attributionControl: false, locale: { "Map.Title": "Карта" },
       });
     } catch {
-      setMapError("Карта недоступна в этом браузере. Поиск и журнал доступны в списке.");
+      setMapError(guest ? "Карта недоступна в этом браузере." : "Карта недоступна в этом браузере. Поиск и журнал доступны в списке.");
       return;
     }
     map.current = current;
@@ -254,7 +261,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
         const nearby = dots.length && current.queryRenderedFeatures(area, { layers: dots })[0];
         if (nearby) return nearby;
       }
-      const allowRegions = !flightSelection && (!entryMode || entryTerritories.current.size > 0);
+      const allowRegions = !guest && !flightSelection && (!entryMode || entryTerritories.current.size > 0);
       const boundaries = (allowRegions ? ["regions-fill", "countries-fill"] : ["countries-fill"])
         .filter((layer) => current.getLayer(layer));
       if (!boundaries.length) return undefined;
@@ -288,17 +295,17 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
       previous.current = null;
       globeBlend.current = 1;
     };
-  }, []);
+  }, [guest]);
 
   useEffect(() => {
     const current = map.current;
     if (!ready || !current) return;
+    const source = current.getSource<GeoJSONSource>("catalog-cities");
     let pending: AbortController | undefined;
     const loadCities = async () => {
+      if (!source) return;
       pending?.abort();
       setCityError(false);
-      const source = current.getSource<GeoJSONSource>("catalog-cities");
-      if (!source) return;
       const query = cityQuery(current);
       if (!query) {
         source.setData(EMPTY_POINTS);
@@ -316,7 +323,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
         }
       }
     };
-    current.on("moveend", loadCities);
+    if (source) current.on("moveend", loadCities);
     const from = globeBlend.current;
     const target = projection === "globe" ? 1 : 0;
     let frame = 0;
@@ -325,7 +332,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
     } else if (prefersReducedMotion()) {
       globeBlend.current = target;
       updateProjection(current, target);
-      current.once("render", loadCities);
+      if (source) current.once("render", loadCities);
     } else {
       const start = performance.now();
       const animate = (now: number) => {
@@ -334,7 +341,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
         globeBlend.current = from + (target - from) * eased;
         updateProjection(current, globeBlend.current);
         if (progress < 1) frame = requestAnimationFrame(animate);
-        else current.once("render", loadCities);
+        else if (source) current.once("render", loadCities);
       };
       frame = requestAnimationFrame(animate);
     }
@@ -351,6 +358,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
     if (!ready || !current) return;
     const duration = prefersReducedMotion() ? 0 : ENTRY_FADE_MS;
     const opacity = (layer: string, property: "fill-opacity" | "line-opacity" | "circle-opacity" | "circle-stroke-opacity", value: number) => {
+      if (!current.getLayer(layer)) return;
       current.setPaintProperty(layer, `${property}-transition`, { duration, delay: 0 });
       current.setPaintProperty(layer, property, value);
     };
@@ -401,7 +409,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
 
   useEffect(() => {
     const current = map.current;
-    if (!ready || !current) return;
+    if (!ready || !current || !journal) return;
     const wasVisited = new Set(painted.current);
     const next = new Set(journal.visited_ids);
     for (const id of wasVisited) if (!next.has(id)) setPlaceState(current, id, { visited: false });
@@ -435,7 +443,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
     .map(([, item]) => item);
 
   return (
-    <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : "Карта посещений"}>
+    <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : guest ? "Карта мира" : "Карта посещений"}>
       <div className="map-viewport">
         <div ref={container} className="map-canvas" />
         <div className="projection" role="group" aria-label="Проекция карты">
@@ -456,9 +464,9 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
             if (container.current) map.current?.flyTo({ center: HOME, zoom: homeZoom(container.current.clientWidth) });
           }}><LocateFixed size={18} /></button>
         </div>
-        <ul className="map-key" aria-label="Условные обозначения" aria-hidden={entryMode}>
+        {!guest && <ul className="map-key" aria-label="Условные обозначения" aria-hidden={entryMode}>
           <li><span className="swatch" style={{ backgroundColor: visitedLand }} />Посещено</li>
-        </ul>
+        </ul>}
         <ul className="map-key" aria-label="Условные обозначения" aria-hidden={!entryMode}>
           {keys.map(({ label, color }) =>
             <li key={label}><span className="swatch" style={{ backgroundColor: color }} />{label}</li>)}
@@ -466,8 +474,10 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryMode
         </ul>
         <div className="map-credits">
           <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>
-          <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
-          <span>·</span><a href="https://ourairports.com/" target="_blank" rel="noreferrer">OurAirports</a>
+          {!guest && <>
+            <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
+            <span>·</span><a href="https://ourairports.com/" target="_blank" rel="noreferrer">OurAirports</a>
+          </>}
         </div>
       </div>
     </section>
