@@ -13,6 +13,7 @@ class Settings:
     web_directory: Path = Path("web/dist")
     geography_directory: Path = Path("data/geography")
     travelpayouts_api_token: str = field(default="", repr=False)
+    geoapify_api_key: str = field(default="", repr=False)
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = "gpt-5.4-mini"
     selectel_api_key: str = field(default="", repr=False)
@@ -36,6 +37,7 @@ class Settings:
                 environ.get("GEOGRAPHY_DIRECTORY", cls.geography_directory)
             ),
             travelpayouts_api_token=environ.get("TRAVELPAYOUTS_API_TOKEN", "").strip(),
+            geoapify_api_key=environ.get("GEOAPIFY_API_KEY", "").strip(),
             openai_api_key=environ.get("OPENAI_API_KEY", "").strip(),
             openai_model=environ.get("OPENAI_MODEL", cls.openai_model).strip()
             or cls.openai_model,
