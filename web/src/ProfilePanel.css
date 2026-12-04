@@ -127,7 +127,9 @@
 .accounts-table small { display: block; font-weight: 450; }
 .accounts-table small, .accounts-form small { color: var(--muted); }
 .accounts-form h3 { margin: 0; font-size: 1rem; }
-.accounts-form .profile-fields { max-width: 620px; }
+.accounts-login, .account-credentials { max-width: 420px; }
+.account-credentials { border-top: 1px solid var(--rule); padding-top: 14px; }
+.account-credentials input { font-family: ui-monospace, monospace; }
 .accounts-form .profile-saved { overflow-wrap: anywhere; }
 .account-activity-more { margin-top: 12px; }
 

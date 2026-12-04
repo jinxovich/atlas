@@ -1,6 +1,6 @@
-import { RefreshCw, UserPlus } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { Copy, RefreshCw, UserPlus } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, RequestError } from "./api";
 
 interface AccountSummary {
   username: string;
@@ -18,10 +18,21 @@ interface ActivityPage {
   next_before: number | null;
 }
 
+interface AccountCredentials {
+  username: string;
+  password: string;
+  confirmed: boolean;
+}
+
 const dateFormat = new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium", timeStyle: "short" });
 
 function timestamp(value: string) {
   return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>;
+}
+
+function generatePassword() {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
 
 function ActivityPanel({ showError }: {
@@ -86,8 +97,10 @@ export function AccountsPanel({ ownerUsername, showError }: {
   const [refresh, setRefresh] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [createError, setCreateError] = useState("");
-  const [created, setCreated] = useState("");
+  const [credentials, setCredentials] = useState<AccountCredentials | null>(null);
+  const [copyStatus, setCopyStatus] = useState("");
   const [creating, setCreating] = useState(false);
+  const passwordInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -108,22 +121,39 @@ export function AccountsPanel({ ownerUsername, showError }: {
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const fields = new FormData(form);
+    const username = new FormData(form).get("username");
+    if (typeof username !== "string" || creating) return;
+    const password = credentials?.username === username && !credentials.confirmed ? credentials.password : generatePassword();
     setCreateError("");
-    setCreated("");
+    setCopyStatus("");
     setCreating(true);
     try {
       const account = await api<AccountSummary>("/accounts", {
         method: "POST",
-        body: JSON.stringify({ username: fields.get("username"), password: fields.get("password") }),
+        body: JSON.stringify({ username, password }),
       });
       form.reset();
-      setCreated(account.username);
+      setCredentials({ username: account.username, password, confirmed: true });
       reload();
     } catch (failure) {
+      if (!(failure instanceof RequestError) || failure.status >= 500) {
+        setCredentials({ username, password, confirmed: false });
+      }
       showError(failure, setCreateError);
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function copyPassword() {
+    if (!credentials) return;
+    try {
+      await navigator.clipboard.writeText(credentials.password);
+      setCopyStatus("Пароль скопирован");
+    } catch {
+      passwordInput.current?.focus();
+      passwordInput.current?.select();
+      setCopyStatus("Пароль выделен. Скопируй его вручную.");
     }
   }
 
@@ -149,24 +179,31 @@ export function AccountsPanel({ ownerUsername, showError }: {
 
     <form className="visit-form profile-form accounts-form" onSubmit={create} aria-labelledby="create-account-title">
       <h3 id="create-account-title">Новый аккаунт</h3>
-      <div className="profile-fields">
-        <label>Логин
-          <input name="username" autoComplete="off" required maxLength={80} disabled={creating} />
-        </label>
-        <label>Пароль
-          <input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={256}
-            disabled={creating} aria-describedby="new-account-password-hint" />
-          <small id="new-account-password-hint">От 12 символов</small>
-        </label>
-      </div>
+      <label className="accounts-login">Логин
+        <input name="username" autoComplete="off" required maxLength={80} disabled={creating} />
+      </label>
       {createError && <p className="notice" role="alert">{createError}</p>}
       <div className="profile-actions">
         <button type="submit" className="primary" disabled={creating || loading}>
           <UserPlus size={17} aria-hidden="true" /> {creating ? "Создаю…" : "Создать аккаунт"}
         </button>
-        <span className="profile-saved" role="status">{created && `Аккаунт ${created} создан`}</span>
       </div>
     </form>
+    {credentials && <div className="visit-form profile-form accounts-form account-credentials">
+      <p className="profile-saved" role="status">{credentials.confirmed ? `Аккаунт ${credentials.username} создан` :
+        `Создание аккаунта ${credentials.username} не подтверждено. Проверь список пользователей.`}</p>
+      <label htmlFor="generated-account-password">Пароль аккаунта
+        <input id="generated-account-password" ref={passwordInput} value={credentials.password} readOnly
+          autoComplete="off" spellCheck={false} aria-describedby="generated-account-password-hint" />
+      </label>
+      <div className="profile-actions">
+        <button type="button" className="light-button" disabled={creating} onClick={copyPassword}>
+          <Copy size={16} aria-hidden="true" /> Скопировать пароль
+        </button>
+        <span className="profile-saved" role="status">{copyStatus}</span>
+      </div>
+      <small id="generated-account-password-hint">Скопируй пароль, прежде чем создавать следующий аккаунт или закрывать раздел.</small>
+    </div>}
   </section>
   <ActivityPanel showError={showError} />
   </>;
