@@ -114,7 +114,22 @@ a { color: inherit; }
   height: calc(100dvh - var(--header-height));
   min-height: 505px;
 }
-.workspace.guest-map { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.workspace.guest-map { position: relative; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.guest-country-card {
+  position: absolute;
+  z-index: 1;
+  left: 15px;
+  bottom: 15px;
+  width: min(295px, calc(100% - 65px));
+  padding: 10px 12px 12px;
+  border: 1px solid var(--control-rule);
+  border-radius: 6px;
+  background: var(--paper);
+  box-shadow: 0 6px 24px var(--shadow);
+}
+.guest-country-heading { display: flex; align-items: center; justify-content: space-between; gap: 5px; margin-bottom: 6px; }
+.guest-country-heading h2 { font-size: 1.12rem; font-weight: 650; overflow-wrap: anywhere; }
+.guest-country-card p { color: var(--muted); font-size: .85rem; }
 .workspace.show-profile { grid-template-columns: minmax(0, 480px); justify-content: center; }
 .workspace.show-profile .map-card { display: none; }
 .workspace.show-profile .side-panel { grid-row: 1; border: 0; }
@@ -470,6 +485,7 @@ a { color: inherit; }
   .view-switch button svg, .owner { display: none; }
   .workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
   .workspace.guest-map { --mobile-map-height: calc(100dvh - var(--header-height)); }
+  .guest-country-card { left: 9px; bottom: 34px; }
   .map-card { grid-row: 1; height: var(--mobile-map-height); box-shadow: inset 0 -1px var(--rule); }
   .map-viewport { bottom: auto; height: var(--mobile-map-height); }
   .workspace.show-trips .map-card { height: 0; }
