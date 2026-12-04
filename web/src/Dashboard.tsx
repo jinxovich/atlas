@@ -354,10 +354,11 @@ export default function Dashboard({ username, onExpired }: { username: string; o
       </AtlasHeader>
 
       <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
-        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Профиль" : "Места и визиты"}>
+        <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Личный кабинет" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
           {view === "profile" ? <ProfilePanel username={username} signingOut={pending} notice={notice}
-            onSignOut={signOut} showError={showError} passportCountries={passportCountries} passportError={passportError}
+            onSignOut={signOut} onOpenJournal={() => switchView("journal")} onOpenTrips={() => switchView("trips")}
+            showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
             onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />

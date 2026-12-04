@@ -18,6 +18,7 @@
   pointer-events: none;
 }
 .view-switch[data-current="true"]::after { opacity: 1; }
+.view-switch[data-current="false"]::after { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
   :where(button, input, textarea, .search-box, .travel-link, .entry-sources a) {
@@ -49,7 +50,7 @@
     transform: translateX(3px);
   }
 
-  :where(.login-card, .panel-content > .detail, .panel-content > .country-panel, .panel-content > .browse:not(.profile-body, .trip-body),
+  :where(.login-card, .panel-content > .detail, .panel-content > .country-panel, .panel-content > .browse:not(.trip-body),
     .flight-panel, .flight-form, .flight-results, .flight-airports, .entry-status,
     .place-list, .detail > .visit-form, .profile-form, .trip-itinerary,
     .notice, .profile-saved, .assistant-context, .assistant-log > .assistant-turn:last-child, .guest-country-card,
