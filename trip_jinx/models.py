@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     select,
     true,
@@ -70,6 +71,9 @@ class Account(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True)
     password_hash: Mapped[str | None] = mapped_column(String(256))
+    is_admin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
     display_name: Mapped[str | None] = mapped_column(String(80))
     home_city: Mapped[str | None] = mapped_column(String(120))
     travel_preferences: Mapped[str | None] = mapped_column(String(1000))

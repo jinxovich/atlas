@@ -1,6 +1,5 @@
 import { AlertCircle, ArrowRight, BookOpen, Check, LoaderCircle, LogOut, Luggage } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { AccountsPanel } from "./AccountsPanel";
 import { api } from "./api";
 import type { PassportCountry } from "./entry";
 import { passportOptions } from "./passportOptions";
@@ -16,7 +15,6 @@ interface Profile {
 
 interface Props {
   username: string;
-  canManageAccounts: boolean;
   signingOut: boolean;
   notice: string;
   onSignOut: () => void;
@@ -29,7 +27,7 @@ interface Props {
 }
 
 export function ProfilePanel({
-  username, canManageAccounts, signingOut, notice, onSignOut, onOpenJournal, onOpenTrips,
+  username, signingOut, notice, onSignOut, onOpenJournal, onOpenTrips,
   showError, passportCountries, passportError, onRetryPassports,
 }: Props) {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -143,7 +141,6 @@ export function ProfilePanel({
           </button>
         </div>
       </section>
-      {canManageAccounts && <AccountsPanel ownerUsername={username} showError={showError} />}
     </div>
   </div>;
 }

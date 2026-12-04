@@ -95,8 +95,12 @@ def require_account(request: Request, db: Db) -> Account:
 CurrentAccount = Annotated[Account, Depends(require_account)]
 
 
-def is_owner(account: Account, request: Request) -> bool:
-    return account.username == request.app.state.settings.owner_username
+def require_admin(account: CurrentAccount) -> None:
+    if not account.is_admin:
+        raise HTTPException(403, "Раздел доступен только администратору.")
+
+
+AdminOnly = Annotated[None, Depends(require_admin)]
 
 
 @router.post("/login")
@@ -107,7 +111,7 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
     attempts.check(address, payload.username)
     account = db.scalar(select(Account).where(Account.username == payload.username))
     account_hash = account.password_hash if account else None
-    if account and is_owner(account, request) and account_hash is None:
+    if account and account.is_admin and account_hash is None:
         account_hash = settings.owner_password_hash
     try:
         valid_password = password_hasher.verify(
@@ -152,14 +156,14 @@ def login(payload: Credentials, request: Request, response: Response, db: Db):
         secure=settings.secure_cookie,
         samesite="strict",
     )
-    return session(account, request)
+    return session(account)
 
 
 @router.get("/session")
-def session(account: CurrentAccount, request: Request):
+def session(account: CurrentAccount):
     return {
         "username": account.username,
-        "can_manage_accounts": is_owner(account, request),
+        "can_manage_accounts": account.is_admin,
     }
 
 

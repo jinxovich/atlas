@@ -2,13 +2,13 @@ from argparse import ArgumentParser
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import AfterValidator, BaseModel, ConfigDict, SecretStr
 from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import CurrentAccount, is_owner, password_hasher
+from .auth import AdminOnly, password_hasher
 from .config import Settings
 from .db import Db, make_engine
 from .models import Account, AccountActivity
@@ -52,14 +52,6 @@ class ActivityPage(BaseModel):
     next_before: int | None
 
 
-def require_owner(account: CurrentAccount, request: Request) -> None:
-    if not is_owner(account, request):
-        raise HTTPException(403, "Раздел доступен только владельцу атласа.")
-
-
-OwnerOnly = Annotated[None, Depends(require_owner)]
-
-
 def valid_username(username: str) -> bool:
     return (
         1 <= len(username) <= 80
@@ -80,14 +72,14 @@ def create_account(db: Session, username: str, password: str) -> Account:
 
 
 @router.get("", response_model=list[AccountSummary])
-def list_accounts(db: Db, _owner: OwnerOnly):
+def list_accounts(db: Db, _admin: AdminOnly):
     return db.scalars(select(Account).order_by(Account.username)).all()
 
 
 @router.get("/activity", response_model=ActivityPage)
 def list_activity(
     db: Db,
-    _owner: OwnerOnly,
+    _admin: AdminOnly,
     before: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ):
@@ -113,7 +105,7 @@ def list_activity(
 
 
 @router.post("", response_model=AccountSummary, status_code=201)
-def add_account(payload: NewAccount, db: Db, _owner: OwnerOnly):
+def add_account(payload: NewAccount, db: Db, _admin: AdminOnly):
     if not valid_username(payload.username):
         raise HTTPException(422, INVALID_USERNAME)
     password = payload.password.get_secret_value()
