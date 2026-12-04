@@ -41,7 +41,7 @@ function Login({ onLogin, onBack }: { onLogin: (account: AccountSession) => void
         <form onSubmit={submit} aria-label="Вход" aria-busy={pending}>
           <label>Логин<input name="username" autoComplete="username" required maxLength={80} /></label>
           <label>Пароль<input name="password" type="password" autoComplete="current-password" required maxLength={256} /></label>
-          {error && <div role="alert"><Notice>{error}</Notice></div>}
+          {error && <Notice>{error}</Notice>}
           <button className="primary" type="submit" disabled={pending}>
             {pending ? <LoaderCircle className="spin" size={18} /> : <ArrowRight size={18} />} Войти
           </button>
