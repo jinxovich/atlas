@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel
 
-USER_AGENT = "TripJinx/0.1 (https://trip.jinxovich.dev/)"
+USER_AGENT = "TripJinx/0.1 (https://atlas.jinxovich.dev/)"
 RASTER_IMAGES = {"image/jpeg", "image/png", "image/webp"}
 
 
