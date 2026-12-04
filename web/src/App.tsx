@@ -1,7 +1,7 @@
 import { ArrowUpRight, LoaderCircle } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
-import { Brand, Notice } from "./AtlasChrome";
+import { Notice } from "./AtlasChrome";
 
 interface Owner {
   username: string;
@@ -32,7 +32,6 @@ function Login({ onLogin, onBack }: { onLogin: (owner: Owner) => void; onBack: (
   return (
     <main className="login-layout">
       <div className="login-card">
-        <Brand />
         <h1>Личный атлас</h1>
         <form onSubmit={submit}>
           <label>Логин<input name="username" autoComplete="username" required maxLength={80} /></label>
@@ -59,7 +58,7 @@ export function App() {
     });
     return () => controller.abort();
   }, []);
-  const loading = <main className="boot"><Brand /><LoaderCircle className="spin" aria-label="Открываю атлас" /></main>;
+  const loading = <main className="boot"><LoaderCircle className="spin" aria-label="Открываю атлас" /></main>;
   if (owner === undefined) return loading;
   if (showLogin) return <Login onLogin={(account) => { setOwner(account); setShowLogin(false); }}
     onBack={() => setShowLogin(false)} />;
