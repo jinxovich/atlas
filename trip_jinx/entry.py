@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -5,9 +6,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field, HttpUrl
-from sqlalchemy import func, select
+from sqlalchemy import Engine, func, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import CurrentAccount, require_account
@@ -27,6 +28,7 @@ EDEM_ATLAS_IDS = {
     "XKX": "country:KOS",
 }
 router = APIRouter(prefix="/api/entry", dependencies=[Depends(require_account)])
+guest_router = APIRouter(prefix="/api/entry")
 
 
 class Source(BaseModel):
@@ -112,6 +114,11 @@ class PassportCountry(BaseModel):
     name: str
 
 
+class GuestEntryGuide(EntryGuide):
+    countries: list[PlaceInfo]
+    passports: list[PassportCountry]
+
+
 def entry_today() -> date:
     return datetime.now(EDITION_TIME_ZONE).date()
 
@@ -186,19 +193,74 @@ def known_passport(db: Session, code: str) -> Place | None:
     )
 
 
-@router.get("/passports", response_model=list[PassportCountry])
-def passport_countries(db: Db):
-    countries = db.scalars(
-        select(Place)
-        .where(Place.kind == "country", func.length(Place.code) == 2)
-        .order_by(Place.importance.desc(), Place.id)
-    )
+def passport_options(countries: Iterable[Place]) -> list[PassportCountry]:
     names: dict[str, str] = {}
     for country in countries:
         code = country.code
-        if code and code.isascii() and code.isalpha() and code.isupper():
+        if (
+            code
+            and len(code) == 2
+            and code.isascii()
+            and code.isalpha()
+            and code.isupper()
+        ):
             names.setdefault(code, country.name_local or country.name)
     return [PassportCountry(code=code, name=name) for code, name in names.items()]
+
+
+def describe_destinations(
+    rules: Iterable[EntryRecord], places: dict[str, Place]
+) -> list[DestinationRule]:
+    return [
+        DestinationRule(
+            **rule.model_dump(),
+            country=PlaceInfo.model_validate(places[rule.country_id]),
+        )
+        for rule in rules
+        if rule.country_id in places
+    ]
+
+
+@lru_cache(maxsize=2)
+def guest_guide_json(engine: Engine, on: date) -> str:
+    passport = "RU"
+    catalog = entry_catalog(passport, on)
+    statement = (
+        select(Place)
+        .where(or_(Place.kind == "country", Place.id.in_(catalog.records)))
+        .order_by(Place.importance.desc(), Place.id)
+    )
+    with Session(engine) as db:
+        places = {place.id: place for place in db.scalars(statement)}
+        countries = [place for place in places.values() if place.kind == "country"]
+        return GuestEntryGuide(
+            passport=passport,
+            checked_on=catalog.checked_on,
+            reference_on=catalog.reference_on,
+            rules=describe_destinations(catalog.records.values(), places),
+            countries=[PlaceInfo.model_validate(place) for place in countries],
+            passports=passport_options(countries),
+        ).model_dump_json()
+
+
+@guest_router.get("/guest", response_model=GuestEntryGuide)
+def guest_guide(request: Request):
+    return Response(
+        guest_guide_json(request.app.state.engine, entry_today()),
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@router.get("/passports", response_model=list[PassportCountry])
+def passport_countries(db: Db):
+    return passport_options(
+        db.scalars(
+            select(Place)
+            .where(Place.kind == "country", func.length(Place.code) == 2)
+            .order_by(Place.importance.desc(), Place.id)
+        )
+    )
 
 
 @router.get("", response_model=EntryGuide)
@@ -237,12 +299,5 @@ def entry_guide(
         passport=selected,
         checked_on=catalog.checked_on,
         reference_on=catalog.reference_on if include_reference else None,
-        rules=[
-            DestinationRule(
-                **rule.model_dump(),
-                country=PlaceInfo.model_validate(countries[rule.country_id]),
-            )
-            for rule in rules
-            if rule.country_id in countries
-        ],
+        rules=describe_destinations(rules, countries),
     )

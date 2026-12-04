@@ -10,6 +10,7 @@ import {
   type StyleSpecification,
 } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import type { Journal, Place } from "./api";
 import { api, placeName } from "./api";
@@ -190,18 +191,25 @@ const style: StyleSpecification = {
   ],
 };
 
+const guestStyle: StyleSpecification = {
+  ...style,
+  sources: { grid: style.sources.grid, countries: style.sources.countries },
+  layers: style.layers.filter((layer) => !("source" in layer) || layer.source === "grid" || layer.source === "countries"),
+};
+
 interface Props {
-  journal: Journal;
+  journal?: Journal;
   selected: Place | null;
   onPick: (id: string) => void;
-  flightSelection: boolean;
+  flightSelection?: boolean;
   entryRules?: DestinationRule[];
 }
 
-export function AtlasMap({ journal, selected, onPick, flightSelection, entryRules }: Props) {
+export function AtlasMap({ journal, selected, onPick, flightSelection = false, entryRules }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
+  const guest = journal === undefined;
   const entryMode = entryRules !== undefined;
   const regionSelection = useRef(false);
   const painted = useRef<string[]>([]);
@@ -212,19 +220,19 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
   const [mapError, setMapError] = useState("");
   const [cityError, setCityError] = useState(false);
   select.current = onPick;
-  regionSelection.current = !flightSelection && (!entryMode || entryRules.some(({ country }) => country.kind === "region"));
+  regionSelection.current = !guest && !flightSelection && (!entryMode || entryRules.some(({ country }) => country.kind === "region"));
 
   useEffect(() => {
     if (!container.current) return;
     let current: MapLibre;
     try {
       current = new MapLibre({
-        container: container.current, style, center: HOME, zoom: homeZoom(container.current.clientWidth),
+        container: container.current, style: guest ? guestStyle : style, center: HOME, zoom: homeZoom(container.current.clientWidth),
         minZoom: 0.5, maxZoom: 12, dragRotate: false, pitchWithRotate: false,
         attributionControl: false, locale: { "Map.Title": "Карта" },
       });
     } catch {
-      setMapError("Карта недоступна в этом браузере. Поиск и журнал доступны в списке.");
+      setMapError(guest ? "Карта недоступна в этом браузере." : "Карта недоступна в этом браузере. Поиск и журнал доступны в списке.");
       return;
     }
     map.current = current;
@@ -275,7 +283,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       previous.current = null;
       globeBlend.current = 1;
     };
-  }, []);
+  }, [guest]);
 
   useEffect(() => {
     const current = map.current;
@@ -303,7 +311,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
         }
       }
     };
-    current.on("moveend", loadCities);
+    if (!guest) current.on("moveend", loadCities);
     const from = globeBlend.current;
     const target = projection === "globe" ? 1 : 0;
     let frame = 0;
@@ -331,43 +339,47 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
       current.off("moveend", loadCities);
       pending?.abort();
     };
-  }, [projection, ready]);
+  }, [guest, projection, ready]);
 
   useEffect(() => {
     const current = map.current;
     if (!ready || !current) return;
-    const territories = entryRules?.filter(({ country }) => country.kind === "region") ?? [];
     current.setPaintProperty("countries-fill", "fill-color", entryRules
       ? entryLand(entryRules.filter(({ country }) => country.kind === "country")) : journalLand);
+    if (guest) return;
+    const territories = entryRules?.filter(({ country }) => country.kind === "region") ?? [];
     current.setLayoutProperty("region-lines", "visibility", entryMode ? "none" : "visible");
     current.setLayoutProperty("regions-fill", "visibility", entryMode && !territories.length ? "none" : "visible");
     current.setFilter("regions-fill", territories.length
       ? ["in", ["get", "place_id"], ["literal", territories.map(({ country_id }) => country_id)]] : undefined);
     current.setPaintProperty("regions-fill", "fill-color", entryMode ? entryLand(territories) : journalRegions);
     current.setPaintProperty("regions-fill", "fill-opacity", entryMode ? 1 : journalRegionOpacity);
-  }, [entryMode, entryRules, ready]);
+  }, [entryMode, entryRules, guest, ready]);
 
   useEffect(() => {
-    if (ready && entryMode && container.current && map.current) {
+    if (!guest && ready && entryMode && container.current && map.current) {
       map.current.flyTo({ center: HOME, zoom: homeZoom(container.current.clientWidth), duration: 650 });
     }
-  }, [entryMode, ready]);
+  }, [entryMode, guest, ready]);
 
   useEffect(() => {
     const current = map.current;
     if (!ready || !current) return;
     const setState = (id: string, state: object) => {
       const source = id.startsWith("country:") ? "countries" : id.startsWith("region:") ? "regions" : "";
-      if (source) current.setFeatureState({ source, id }, state);
+      if (source && current.getSource(source)) current.setFeatureState({ source, id }, state);
     };
-    const next = new Set(journal.visited_ids);
-    for (const id of painted.current) if (!next.has(id)) setState(id, { visited: false });
-    for (const id of next) setState(id, { visited: true });
-    painted.current = journal.visited_ids;
+    if (journal) {
+      const next = new Set(journal.visited_ids);
+      for (const id of painted.current) if (!next.has(id)) setState(id, { visited: false });
+      for (const id of next) setState(id, { visited: true });
+      painted.current = journal.visited_ids;
+    }
     if (previous.current) setState(previous.current.id, { selected: false });
     if (selected) setState(selected.id, { selected: true });
     previous.current = selected;
 
+    if (!journal) return;
     const places = entryMode ? [] : journal.entries.map((entry) => entry.place);
     if (selected && !places.some((place) => place.id === selected.id)) places.push(selected);
     const points = places.filter(({ kind }) => kind === "city" || (!entryMode && kind === "airport"));
@@ -388,7 +400,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
     .map(([, item]) => item);
 
   return (
-    <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : "Карта посещений"}>
+    <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : guest ? "Карта мира" : "Карта посещений"}>
       <div ref={container} className="map-canvas" />
       <div className="projection" role="group" aria-label="Проекция карты">
         <button type="button" aria-pressed={projection === "mercator"} onClick={() => setProjection("mercator")}>
@@ -408,15 +420,15 @@ export function AtlasMap({ journal, selected, onPick, flightSelection, entryRule
           if (container.current) map.current?.flyTo({ center: HOME, zoom: homeZoom(container.current.clientWidth) });
         }}><LocateFixed size={18} /></button>
       </div>
-      <ul className="map-key" aria-label="Условные обозначения">
+      {(entryMode || !guest) && <ul className="map-key" aria-label="Условные обозначения">
         {(entryMode ? keys : [{ label: "Посещено", color: visitedLand }]).map(({ label, color }) =>
           <li key={label}><span className="swatch" style={{ backgroundColor: color }} />{label}</li>)}
         {entryRules?.some(({ verified }) => !verified) && <li>Справочные данные светлее</li>}
-      </ul>
+      </ul>}
       <div className="map-credits">
         <a href="https://www.naturalearthdata.com/" target="_blank" rel="noreferrer">Natural Earth</a>
-        <span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>
-        {!entryMode && <>
+        {!guest && <><span>·</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a></>}
+        {!guest && !entryMode && <>
           <span>·</span><a href="https://ourairports.com/" target="_blank" rel="noreferrer">OurAirports</a>
         </>}
       </div>

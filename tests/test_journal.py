@@ -487,6 +487,49 @@ def test_entry_guide_returns_verified_catalog_matches_for_the_owner(
         assert other["checked_on"] is None
 
 
+def test_guest_entry_serves_a_public_daily_catalog_without_authentication(
+    app, monkeypatch
+):
+    today = date(2026, 12, 4)
+    monkeypatch.setattr(entry, "entry_today", lambda: today)
+    statements = []
+
+    @sa.event.listens_for(app.state.engine, "before_cursor_execute")
+    def record_statement(
+        connection, cursor, statement, parameters, context, executemany
+    ):
+        statements.append(statement)
+
+    with TestClient(app) as client:
+        response = client.get("/api/entry/guest")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=300"
+        assert "set-cookie" not in response.headers
+        guide = response.json()
+        assert guide["passport"] == "RU"
+        assert {place["id"] for place in guide["countries"]} == {
+            "country:TUR",
+            "country:USA",
+        }
+        assert {passport["code"] for passport in guide["passports"]} == {"TR", "US"}
+        assert {rule["country_id"] for rule in guide["rules"]} == {
+            "country:TUR",
+            "country:USA",
+        }
+        assert len(statements) == 1
+
+        assert client.get("/api/entry/guest").content == response.content
+        assert len(statements) == 1
+        today += timedelta(days=1)
+        assert client.get("/api/entry/guest").status_code == 200
+        assert len(statements) == 2
+
+        private_guide = client.get("/api/entry")
+        assert private_guide.status_code == 401
+        assert private_guide.headers["cache-control"] == "no-store"
+        assert client.get("/api/entry/passports").status_code == 401
+
+
 def test_edem_snapshot_keeps_coverage_and_prefers_verified_rules():
     snapshot = entry.load_edem_snapshot()
     today = date(2026, 12, 4)

@@ -112,6 +112,7 @@ a { color: inherit; }
   height: calc(100dvh - var(--header-height));
   min-height: 505px;
 }
+.workspace.guest-map { grid-template-columns: minmax(0, 1fr); min-height: 0; }
 .workspace.show-profile { grid-template-columns: minmax(0, 480px); justify-content: center; }
 .workspace.show-profile .map-card { display: none; }
 .workspace.show-profile .side-panel { grid-row: 1; border: 0; }
@@ -433,6 +434,7 @@ a { color: inherit; }
 .login-card h1 { margin: 24px 0 20px; font: 400 2.5rem/1.1 var(--serif); letter-spacing: -.05em; }
 .login-card form { display: grid; gap: 12px; }
 .login-card form .primary { margin-top: 5px; }
+.login-back { margin-top: 12px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -450,6 +452,7 @@ a { color: inherit; }
   .view-switch button svg, .owner { display: none; }
   .workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
   .map-card { grid-row: 1; height: clamp(320px, 49dvh, 510px); border-bottom: 1px solid var(--rule); }
+  .guest-map .map-card { height: calc(100dvh - var(--header-height)); }
   .side-panel { grid-row: 2; scroll-margin-top: var(--header-height); overflow: visible; border: 0; }
   .panel-head { padding: 19px 16px 14px; }
   .stats { margin-top: 13px; }
