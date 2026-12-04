@@ -73,14 +73,11 @@ export function ProfilePanel({
   }
 
   return <div className="profile-page">
-    <header className="profile-hero">
-      <h1>Личный кабинет</h1>
+    <header className="profile-header">
+      <p className="profile-heading-label">Личный кабинет</p>
       <div className="profile-identity">
-        <span className="profile-avatar" aria-hidden="true">{Array.from(displayName)[0]?.toLocaleUpperCase()}</span>
-        <div>
-          <strong>{displayName}</strong>
-          <p>@{username}</p>
-        </div>
+        <h1>{displayName}</h1>
+        {displayName !== username && <p>@{username}</p>}
       </div>
     </header>
 
