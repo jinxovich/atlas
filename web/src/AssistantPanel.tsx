@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, PanelLeft, Plus, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { api, placeName, type Place } from "./api";
 import { chatHistoryPath, sendMessage, type ChatHistory, type Conversation, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
@@ -27,6 +27,7 @@ const russianDate = new Intl.DateTimeFormat("ru", {
   day: "numeric", month: "short", timeZone: "UTC",
 });
 const dateLabel = (value: string) => russianDate.format(new Date(value + "T00:00:00Z"));
+const compactAssistant = "(max-width: 760px)";
 
 function storedChat(key: string) {
   try { return window.localStorage.getItem(key) || null; }
@@ -132,7 +133,11 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const [status, setStatus] = useState("");
   const [draftReply, setDraftReply] = useState("");
   const [present, setPresent] = useState(false);
+  const [compact, setCompact] = useState(() => window.matchMedia(compactAssistant).matches);
+  const [historyOpen, setHistoryOpen] = useState(!compact);
   const launcher = useRef<HTMLButtonElement>(null);
+  const historyToggle = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const active = useRef<AbortController | null>(null);
@@ -145,11 +150,26 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const follow = useRef(true);
   const place = selected === ignored ? null : selected;
   const knownChat = chats?.some(({ id }) => id === chatId) ?? false;
+  const expanded = open && visible;
 
   useLayoutEffect(() => {
-    if (open && visible) setPresent(true);
-    else if (!visible || prefersReducedMotion()) setPresent(false);
-  }, [open, visible]);
+    if (expanded) setPresent(true);
+    else if (prefersReducedMotion()) setPresent(false);
+  }, [expanded]);
+
+  useEffect(() => {
+    const media = window.matchMedia(compactAssistant);
+    function resize() {
+      setCompact(media.matches);
+      setHistoryOpen(!media.matches);
+    }
+    media.addEventListener("change", resize);
+    return () => media.removeEventListener("change", resize);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (expanded && compact && historyOpen) sidebar.current?.focus({ preventScroll: true });
+  }, [expanded, compact, historyOpen]);
 
   useEffect(() => {
     if (!open || !visible) return;
@@ -214,14 +234,22 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
       if (log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
     };
     resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    const row = textarea.parentElement;
+    let width = row?.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (row?.clientWidth === width) return;
+      width = row?.clientWidth;
+      resize();
+    });
+    if (row) observer.observe(row);
+    return () => observer.disconnect();
   }, [message, open, visible]);
 
   function close() {
     pagination.current?.abort();
     pagination.current = null;
     setOlderLoading(false);
+    if (compact) setHistoryOpen(false);
     onOpenChange(false);
     requestAnimationFrame(() => launcher.current?.focus({ preventScroll: true }));
   }
@@ -247,6 +275,16 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     follow.current = true;
   }
 
+  function hideHistory() {
+    setHistoryOpen(false);
+    historyToggle.current?.focus({ preventScroll: true });
+  }
+
+  function openChat(id: string | null) {
+    chooseChat(id);
+    if (compact) hideHistory();
+  }
+
   async function createChat() {
     if (!chats || creating || active.current) return;
     ++chatVersion.current;
@@ -255,7 +293,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     try {
       const chat = await api<Conversation>("/assistant/conversations", { method: "POST" });
       setChats((current) => [chat, ...(current ?? [])]);
-      chooseChat(chat.id);
+      openChat(chat.id);
     } catch (failure) {
       showError(failure, setChatError);
     } finally {
@@ -344,95 +382,118 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     }
   }
 
-  if (!visible) return null;
+  if (!visible && !present) return null;
+
+  const chatFailure = chatError && <div>
+    <p className="assistant-error" role="alert">{chatError}</p>
+    {!chats && <button type="button" className="light-button" onClick={() => setChatRefresh((value) => value + 1)}>Повторить</button>}
+  </div>;
 
   return <>
-  {!open && showLauncher && <button type="button" className="assistant-launch" aria-label="Trip Supporter" ref={launcher} onClick={() => {
+  {!expanded && showLauncher && <button type="button" className="assistant-launch" aria-label="Trip Supporter" ref={launcher} onClick={() => {
     follow.current = true;
     onOpenChange(true);
   }}>
     <MessageCircle size={18} aria-hidden="true" /><span>Trip Supporter</span>
   </button>}
 
-  {(open || present) && <section className={open ? "assistant-panel" : "assistant-panel assistant-panel-closing"}
-    aria-label="Trip Supporter" inert={!open} onAnimationEnd={(event) => {
-      if (!open && event.target === event.currentTarget) setPresent(false);
+  {(expanded || present) && <section className={expanded ? "assistant-panel" : "assistant-panel assistant-panel-closing"}
+    aria-label="Trip Supporter" data-history-open={historyOpen} inert={!expanded} onAnimationEnd={(event) => {
+      if (!expanded && event.target === event.currentTarget) setPresent(false);
     }} onKeyDown={(event) => {
-    if (event.key === "Escape") close();
+    if (event.key === "Escape") {
+      if (compact && historyOpen) hideHistory();
+      else close();
+    }
   }}>
     <header className="assistant-header">
+      <button className="icon-button assistant-history-toggle" type="button" ref={historyToggle}
+        aria-label={historyOpen ? "Скрыть историю чатов" : "Показать историю чатов"}
+        aria-controls="assistant-history" aria-expanded={historyOpen}
+        onClick={() => historyOpen ? hideHistory() : setHistoryOpen(true)}><PanelLeft size={18} /></button>
       <h2>Trip Supporter</h2>
       <button className="icon-button" aria-label="Свернуть Trip Supporter" type="button" onClick={close}>
         <ArrowDown size={18} />
       </button>
     </header>
-    <div className="assistant-conversations">
-      <select aria-label="Сохранённые чаты" value={chatId ?? ""} disabled={!chats || Boolean(pending) || creating}
-        onChange={(event) => chooseChat(event.target.value || null)}>
-        {!chats && <option value={chatId ?? ""}>Сохранённые чаты</option>}
-        {chats?.map(({ id, title }) => <option key={id ?? "main"} value={id ?? ""}>{title}</option>)}
-      </select>
-      <button className="light-button" type="button" onClick={createChat} disabled={!chats || Boolean(pending) || creating}>
-        <Plus size={16} /> Новый чат
-      </button>
-    </div>
-    <div className="assistant-log" role="log" aria-label="Сообщения" ref={log} onScroll={(event) => {
-      const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
-      follow.current = scrollHeight - scrollTop - clientHeight < 72;
-    }}>
-      {!history && !loadError && !chatError && <p className="assistant-meta" role="status">Открываю чат…</p>}
-      {chatError && <div>
-        <p className="assistant-error" role="alert">{chatError}</p>
-        {!chats && <button type="button" className="light-button" onClick={() => setChatRefresh((value) => value + 1)}>Повторить</button>}
-      </div>}
-      {loadError && <div>
-        <p className="assistant-error" role="alert">{loadError}</p>
-        <button type="button" className="light-button" onClick={() => setRefresh((current) => current + 1)}>Повторить</button>
-      </div>}
-      {history && !history.enabled && <p className="assistant-info" role="status">
-        Для работы чата нужно подключить модель.
-      </p>}
-      {history?.enabled && !history.turns.length && !pending && <p className="assistant-info">
-        Расскажи, куда хочешь поехать и что тебе интересно. Можно начать с места на карте.
-      </p>}
-      {history?.has_older && <div className="assistant-older">
-        <button type="button" className="light-button" onClick={loadOlder} disabled={olderLoading || Boolean(pending)}>
-          {olderLoading ? "Загружаю…" : "Загрузить предыдущие сообщения"}
+    <div className="assistant-body">
+      <nav className="assistant-history" id="assistant-history" aria-label="Сохранённые чаты"
+        ref={sidebar} tabIndex={-1} inert={!historyOpen}>
+        <button className="secondary assistant-new-chat" type="button" onClick={createChat} disabled={!chats || Boolean(pending) || creating}>
+          {creating ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />} Новый чат
         </button>
-        {olderError && <p className="assistant-error" role="alert">{olderError}</p>}
-      </div>}
-      {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
-        <UserMessage text={turn.message} place={turn.place} />
-        <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} saved={savedTurns.has(turn.id)}
-          showError={showError} onTripChange={onTripChange} />
-      </article>)}
-      {pending && <div className="assistant-turn">
-        <UserMessage text={pending.text} place={pending.place} />
-        <AssistantMetrics metrics={metrics} startedAt={pending.startedAt} status={status} />
-        {draftReply && <div aria-live="off"><AssistantMarkdown text={draftReply} /></div>}
-      </div>}
-    </div>
-    <form className="assistant-composer" onSubmit={submit}>
-      {place && <div className="assistant-context">
-        <MapPin size={15} aria-hidden="true" /><span>{placeName(place)}</span>
-        <button type="button" aria-label="Убрать место из контекста" onClick={() => setIgnored(place)}><X size={14} /></button>
-      </div>}
-      {error && <p role="alert" className="assistant-error">{error}</p>}
-      <div className="assistant-input-row">
-        <textarea rows={1} ref={input} value={message} maxLength={3000} placeholder="Спланируй поездку…"
-          aria-label="Сообщение для Trip Supporter" disabled={!history?.enabled || Boolean(pending) || creating}
-          onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }
-          }} />
-        <button className="assistant-send" aria-label="Отправить" type="submit"
-          disabled={!history?.enabled || !message.trim() || Boolean(pending) || creating}>
-          <ArrowUp size={21} />
-        </button>
+        <div className="assistant-history-scroll">
+          {historyOpen && chatFailure}
+          {!chats && !chatError && <p className="assistant-meta" role="status">Загружаю чаты…</p>}
+          {chats && <ul>
+            {chats.map(({ id, title }) => <li key={id ?? "main"}>
+              <button type="button" className="assistant-history-item" aria-current={id === chatId ? "true" : undefined}
+                disabled={Boolean(pending) || creating} title={title} onClick={() => openChat(id)}>
+                <MessageCircle size={15} aria-hidden="true" /><span>{title}</span>
+              </button>
+            </li>)}
+          </ul>}
+        </div>
+      </nav>
+      {compact && <button className="assistant-history-scrim" type="button" tabIndex={-1}
+        aria-label="Закрыть историю чатов" inert={!historyOpen} onClick={hideHistory} />}
+      <div className="assistant-thread" inert={compact && historyOpen}>
+        <div className="assistant-log" role="log" aria-label="Сообщения" ref={log} onScroll={(event) => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          follow.current = scrollHeight - scrollTop - clientHeight < 72;
+        }}>
+          {!history && !loadError && !chatError && <p className="assistant-meta" role="status">Открываю чат…</p>}
+          {!historyOpen && chatFailure}
+          {loadError && <div>
+            <p className="assistant-error" role="alert">{loadError}</p>
+            <button type="button" className="light-button" onClick={() => setRefresh((current) => current + 1)}>Повторить</button>
+          </div>}
+          {history && !history.enabled && <p className="assistant-info" role="status">
+            Для работы чата нужно подключить модель.
+          </p>}
+          {history?.enabled && !history.turns.length && !pending && <p className="assistant-info">
+            Расскажи, куда хочешь поехать и что тебе интересно. Можно начать с места на карте.
+          </p>}
+          {history?.has_older && <div className="assistant-older">
+            <button type="button" className="light-button" onClick={loadOlder} disabled={olderLoading || Boolean(pending)}>
+              {olderLoading ? "Загружаю…" : "Загрузить предыдущие сообщения"}
+            </button>
+            {olderError && <p className="assistant-error" role="alert">{olderError}</p>}
+          </div>}
+          {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
+            <UserMessage text={turn.message} place={turn.place} />
+            <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} saved={savedTurns.has(turn.id)}
+              showError={showError} onTripChange={onTripChange} />
+          </article>)}
+          {pending && <div className="assistant-turn">
+            <UserMessage text={pending.text} place={pending.place} />
+            <AssistantMetrics metrics={metrics} startedAt={pending.startedAt} status={status} />
+            {draftReply && <div aria-live="off"><AssistantMarkdown text={draftReply} /></div>}
+          </div>}
+        </div>
+        <form className="assistant-composer" onSubmit={submit}>
+          {place && <div className="assistant-context">
+            <MapPin size={15} aria-hidden="true" /><span>{placeName(place)}</span>
+            <button type="button" aria-label="Убрать место из контекста" onClick={() => setIgnored(place)}><X size={14} /></button>
+          </div>}
+          {error && <p role="alert" className="assistant-error">{error}</p>}
+          <div className="assistant-input-row">
+            <textarea rows={1} ref={input} value={message} maxLength={3000} placeholder="Спланируй поездку…"
+              aria-label="Сообщение для Trip Supporter" disabled={!history?.enabled || Boolean(pending) || creating}
+              onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }} />
+            <button className="assistant-send" aria-label="Отправить" type="submit"
+              disabled={!history?.enabled || !message.trim() || Boolean(pending) || creating}>
+              <ArrowUp size={21} />
+            </button>
+          </div>
+        </form>
       </div>
-    </form>
+    </div>
   </section>}
   </>;
 }

@@ -3,13 +3,13 @@ import type { Place } from "./api";
 export const travelCentre = "https://www.iatatravelcentre.com/";
 
 export const entryStyles = {
-  free: { label: "Без визы", color: "#b394ec", reference: "#dcccfa" },
-  visa: { label: "Нужна виза", color: "#eba274", reference: "#f6d5bd" },
-  evisa: { label: "Электронная виза", color: "#d9c9f3", reference: "#eee5f9" },
-  arrival: { label: "Виза по прибытии", color: "#8864be", reference: "#c2aedf" },
-  authorization: { label: "Электронное разрешение", color: "#564471", reference: "#ab9abc" },
-  domestic: { label: "Внутренняя поездка", color: "#a5c7bf", reference: "#d5e7e2" },
-  unknown: { label: "Требует проверки", color: "#fcfaff", reference: "#fcfaff" },
+  free: { label: "Без визы", color: "#2d8659", reference: "#45936c" },
+  visa: { label: "Нужна виза", color: "#c45c5c", reference: "#cc7474" },
+  evisa: { label: "Электронная виза", color: "#c47d2e", reference: "#cb904c" },
+  arrival: { label: "Виза по прибытии", color: "#3a7fc1", reference: "#548fc8" },
+  authorization: { label: "Электронное разрешение", color: "#7c6bb5", reference: "#8e80c0" },
+  domestic: { label: "Внутренняя поездка", color: "#6898ba", reference: "#7fa6c3" },
+  unknown: { label: "Требует проверки", color: "#f5ede3", reference: "#f5ede3" },
 };
 
 export type EntryMode = Exclude<keyof typeof entryStyles, "unknown">;

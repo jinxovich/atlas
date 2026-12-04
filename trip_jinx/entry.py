@@ -21,7 +21,7 @@ PassportCode = Annotated[str, Field(pattern=r"^[A-Z]{2}$")]
 REVIEW_INTERVAL = timedelta(days=90)
 EDITION_TIME_ZONE = ZoneInfo("Europe/Moscow")
 TRAVEL_CENTRE = "https://www.iatatravelcentre.com/"
-EDEM_ATLAS_IDS = {
+REFERENCE_ATLAS_IDS = {
     "PSE": "country:PSX",
     "SJM": "region:NOR-901",
     "SSD": "country:SDS",
@@ -72,20 +72,21 @@ class Edition(BaseModel):
         return active
 
 
-class EdemRule(BaseModel):
+class ReferenceRule(BaseModel):
     code: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
     mode: Mode
     stay: str | None = None
     note: str | None = None
 
 
-class EdemSnapshot(BaseModel):
+class ReferenceSnapshot(BaseModel):
     passport: Literal["RU"]
     published_on: date
-    rules: list[EdemRule]
+    rules: list[ReferenceRule]
 
 
 class EntryRecord(Rule):
+    sources: list[Source]
     source_date: date
     verified: bool
 
@@ -130,9 +131,9 @@ def load_edition() -> Edition:
 
 
 @lru_cache(maxsize=1)
-def load_edem_snapshot() -> EdemSnapshot:
-    return EdemSnapshot.model_validate_json(
-        Path(__file__).with_name("entry_edem_ru.json").read_text(encoding="utf-8")
+def load_reference_snapshot() -> ReferenceSnapshot:
+    return ReferenceSnapshot.model_validate_json(
+        Path(__file__).with_name("entry_reference_ru.json").read_text(encoding="utf-8")
     )
 
 
@@ -145,22 +146,17 @@ def entry_catalog(
     reference_on = None
     records: dict[str, EntryRecord] = {}
     if passport == "RU":
-        snapshot = load_edem_snapshot()
+        snapshot = load_reference_snapshot()
         if snapshot.published_on <= min(on, target_date):
             reference_on = snapshot.published_on
             for row in snapshot.rules:
-                code = EDEM_ATLAS_IDS.get(row.code, f"country:{row.code}")
+                code = REFERENCE_ATLAS_IDS.get(row.code, f"country:{row.code}")
                 records[code] = EntryRecord(
                     country_id=code,
                     mode=row.mode,
                     stay=row.stay,
                     summary=row.note or "",
-                    sources=[
-                        Source(
-                            label="Справочник edem.cc",
-                            url=f"https://edem.cc/#/country/{row.code}",
-                        )
-                    ],
+                    sources=[],
                     source_date=reference_on,
                     verified=False,
                 )

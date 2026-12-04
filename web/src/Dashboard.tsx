@@ -10,7 +10,7 @@ import { AssistantPanel } from "./AssistantPanel";
 import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
-import type { DestinationRule, EntryGuide, PassportCountry } from "./entry";
+import type { EntryGuide, PassportCountry } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 import { scrollBehavior, useContentEntrance } from "./motion";
 import { kinds, PlaceIcon } from "./PlaceIcon";
@@ -19,7 +19,6 @@ import { TripsPanel } from "./TripsPanel";
 import type { Trip } from "./trip";
 
 const allKinds = Object.keys(kinds) as Kind[];
-const noEntryRules: DestinationRule[] = [];
 
 function dateText(date: string | null) {
   if (!date) return "Без даты";
@@ -283,7 +282,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
       }
       setAssistantOpen(false);
       sidePanel.current?.scrollTo(0, 0);
-      if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo(0, 0);
+      if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
     }
   }
 
@@ -455,7 +454,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
           </div>
         </aside>
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
-          flightSelection={showFlights} entryRules={view === "entry" ? guide?.rules ?? noEntryRules : undefined} />
+          flightSelection={showFlights} entryMode={view === "entry"} entryRules={guide?.rules} />
       </div>
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={username}

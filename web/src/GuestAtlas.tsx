@@ -86,7 +86,7 @@ export default function GuestAtlas({ onLogin }: { onLogin: () => void }) {
           selected={selected} onChoose={(place) => pick(place.id)} onBack={() => setSelectedId(null)}
           query={query} onQuery={setQuery} results={results} searching={!data && !error} />
       </aside>}
-      <AtlasMap selected={selected} onPick={pick} entryRules={entryOpen ? guide?.rules ?? noEntryRules : undefined} />
+      <AtlasMap selected={selected} onPick={pick} entryMode={entryOpen} entryRules={guide?.rules} />
     </div>
   </main>;
 }
