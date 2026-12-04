@@ -3,57 +3,40 @@
 .workspace.show-profile .side-panel { grid-row: 1; border: 0; }
 
 .profile-page {
-  --profile-green: #183c33;
   width: min(1120px, 100%);
   margin-inline: auto;
   padding: clamp(20px, 4dvh, 48px) clamp(14px, 3vw, 28px) 36px;
 }
 
-.profile-hero {
+.profile-header {
   display: grid;
-  align-content: center;
-  justify-items: start;
-  gap: 20px;
-  min-height: clamp(174px, 25dvh, 220px);
-  padding: clamp(22px, 4dvh, 42px) clamp(22px, 4vw, 42px);
-  border-radius: 18px;
-  color: #fffdfa;
-  background: var(--profile-green);
-  background-image:
-    linear-gradient(90deg, var(--profile-green) 28%, #183c33e6 45%, #183c3300 81%),
-    url("./profile-coast.webp");
-  background-repeat: no-repeat;
-  background-position: center, right 56%;
-  background-size: cover, max(68%, 520px) auto;
+  gap: 7px;
+  padding: clamp(8px, 2.2vw, 22px) 0 clamp(16px, 2.4vw, 25px);
+  border-bottom: 1px solid var(--control-rule);
 }
 
-.profile-hero h1 {
-  font: 650 clamp(1.7rem, 3.4vw, 2.75rem)/1.12 var(--font-ui);
-  letter-spacing: -.045em;
+.profile-heading-label {
+  color: var(--muted);
+  font-size: .79rem;
+  font-weight: 650;
+  letter-spacing: .075em;
+  text-transform: uppercase;
 }
 
 .profile-identity {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: min(100%, 33rem);
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px 16px;
   overflow-wrap: anywhere;
 }
 
-.profile-avatar {
-  display: grid;
-  place-items: center;
-  flex: 0 0 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: #e3e9cc;
-  color: var(--profile-green);
-  font-size: 1.18rem;
-  font-weight: 700;
+.profile-identity h1 {
+  font: 720 clamp(2.5rem, 6.4vw, 4.5rem)/1.07 var(--font-ui);
+  letter-spacing: -.055em;
 }
 
-.profile-identity strong { font-size: 1.02rem; font-weight: 650; }
-.profile-identity p { color: #dbebdf; font-size: .85rem; }
+.profile-identity p { color: var(--muted); font-size: .9rem; }
 
 .profile-grid {
   display: grid;
@@ -102,7 +85,7 @@
   border-radius: 8px;
   padding-inline: 16px;
 }
-.profile-saved { color: var(--profile-green); font-size: .85rem; }
+.profile-saved { color: var(--accent-strong); font-size: .85rem; }
 
 .profile-shortcuts h2 { margin-bottom: 12px; }
 .profile-shortcut {
@@ -136,12 +119,6 @@
 .profile-session .light-button { justify-content: flex-start; text-align: left; min-height: 44px; }
 
 @media (max-width: 760px) {
-  .profile-hero {
-    min-height: 174px;
-    background-image:
-      linear-gradient(90deg, #183c33 8%, #183c33e6 48%, #183c3333 100%),
-      url("./profile-coast.webp");
-  }
   .profile-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
 }
 
