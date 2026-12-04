@@ -215,6 +215,21 @@
 .assistant-days ul { display: grid; gap: 8px; }
 .assistant-days p { color: var(--muted); font-size: .83rem; }
 
+.assistant-days ul:has(> .assistant-transfer) { margin-bottom: 8px; }
+.assistant-transfer {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.assistant-transfer p { margin: 0; }
+.assistant-transfer p a { color: var(--accent); }
+.assistant-transfer-mode { display: flex; align-items: center; gap: 6px; }
+.assistant-transfer-links { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.assistant-transfer-links:empty { display: none; }
+
 .assistant-photo-slot { min-height: 1px; }
 .assistant-stop-photo { margin: 8px 0 3px; }
 .assistant-stop-photo img {

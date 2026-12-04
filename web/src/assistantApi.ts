@@ -16,11 +16,31 @@ export interface FlightCard {
   results: FlightResults;
 }
 
+export interface TransportLeg {
+  mode: "flight" | "train" | "car" | "bus" | "ferry" | "walk" | "other";
+  origin: string;
+  destination: string;
+  departure_on: string | null;
+  detail: string;
+  border_crossing: string | null;
+  source_url: string | null;
+  schedule_on_date: boolean;
+  road: { distance: number; time: number; ferry: boolean } | null;
+  road_url: string | null;
+  crosses_border: boolean;
+}
+
 export interface Itinerary {
   title: string;
   days: {
     title: string;
-    stops: { name: string; detail: string; place_id: string | null; photo_title: string | null }[];
+    stops: {
+      name: string;
+      detail: string;
+      place_id: string | null;
+      photo_title: string | null;
+      transfers?: TransportLeg[];
+    }[];
   }[];
 }
 

@@ -15,7 +15,14 @@ from fastapi.testclient import TestClient
 from openai import AsyncOpenAI
 from sqlalchemy.orm import Session
 
-from trip_jinx import assistant, assistant_tools, auth, entry, flight_search
+from trip_jinx import (
+    assistant,
+    assistant_tools,
+    auth,
+    entry,
+    flight_search,
+    road_routes,
+)
 from trip_jinx.auth import COOKIE, password_hasher, token_hash
 from trip_jinx.config import Settings
 from trip_jinx.db import make_engine
@@ -1015,11 +1022,26 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
     app, flight_catalog, monkeypatch
 ):
     app.state.settings = replace(
-        app.state.settings, openai_api_key="test-key", openai_model="test-model"
+        app.state.settings,
+        openai_api_key="test-key",
+        openai_model="test-model",
+        geoapify_api_key="test-drive-key",
     )
     requests = []
     departure = date.today() + timedelta(days=14)
     reply = "Собрал маршрут. Перелёт можно проверить в Aviasales."
+
+    def road_response(url, *, timeout):
+        params = parse_qs(urlsplit(url).query)
+        assert params["waypoints"] == ["41.010000,28.950000|40.900000,29.310000"]
+        assert params["mode"] == ["drive"]
+        assert params["apiKey"] == ["test-drive-key"]
+        assert timeout == 4
+        return BytesIO(
+            b'{"results":[{"distance":49000,"time":3000,"country_code":["tr"]}]}'
+        )
+
+    monkeypatch.setattr(road_routes, "urlopen", road_response)
 
     def call(name, arguments):
         return {
@@ -1067,11 +1089,44 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
                                         "name": "Стамбул",
                                         "detail": "Оставь время на прогулку.",
                                         "place_id": "city:IST",
+                                        "transfers": [
+                                            {
+                                                "mode": "flight",
+                                                "origin": "Нью-Йорк",
+                                                "origin_id": "airport:JFK",
+                                                "destination": "Аэропорт Стамбул",
+                                                "destination_id": "airport:IST",
+                                                "detail": "Сверь рейсы на выбранную дату.",
+                                                "departure_on": departure.isoformat(),
+                                                "source_url": "https://www.aviasales.ru/",
+                                            },
+                                            {
+                                                "mode": "train",
+                                                "origin": "Аэропорт Стамбул",
+                                                "destination": "Стамбул",
+                                                "origin_id": "airport:IST",
+                                                "destination_id": "city:IST",
+                                                "detail": "Уточни поезд до центра.",
+                                                "departure_on": departure.isoformat(),
+                                                "source_url": "https://unverified.example/train",
+                                                "schedule_on_date": True,
+                                            },
+                                        ],
                                     },
                                     {
                                         "name": "Вечерняя прогулка",
                                         "detail": "Выбери район рядом с отелем.",
                                         "place_id": "city:unknown",
+                                        "transfers": [
+                                            {
+                                                "mode": "car",
+                                                "origin": "Стамбул",
+                                                "destination": "Сабиха Гёкчен",
+                                                "origin_id": "city:IST",
+                                                "destination_id": "airport:SAW",
+                                                "detail": "Поезжай на автомобиле.",
+                                            }
+                                        ],
                                     },
                                 ],
                             }
@@ -1163,6 +1218,20 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
     assert turn["reply"]["citations"][0]["url"] == "https://www.aviasales.ru/"
     stops = turn["reply"]["itinerary"]["days"][0]["stops"]
     assert [stop["place_id"] for stop in stops] == ["city:IST", None]
+    flight, train = stops[0]["transfers"]
+    assert (
+        flight["crosses_border"] and flight["source_url"] == "https://www.aviasales.ru/"
+    )
+    assert train["mode"] == "train" and train["source_url"] is None
+    assert train["schedule_on_date"] is False
+    drive = stops[1]["transfers"][0]
+    assert drive["road"]["distance"] == 49000 and drive["road"]["time"] == 3000
+    assert parse_qs(urlsplit(drive["road_url"]).query)["travelmode"] == ["driving"]
+    trip = owner.put(f"/api/trips/from-assistant/{turn['id']}").json()
+    assert (
+        owner.get(f"/api/trips/{trip['id']}/itinerary").json()
+        == turn["reply"]["itinerary"]
+    )
     assert assistant_events(owner.post("/api/assistant", json=message)) == [events[-1]]
     assert len(requests) == 2
 

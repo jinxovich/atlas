@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Annotated, Literal
@@ -5,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import HTTPException
 from openai import pydantic_function_tool
 from pydantic import BaseModel, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +22,7 @@ from .entry import (
 from .flights import FlightQuery, FlightResults, find_airports, find_prices
 from .journal import PlaceInfo, known_place, match_places
 from .models import Place
+from .road_routes import RoadEstimate, driving_link, estimate_drive
 
 PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
 Name = Annotated[str, Field(min_length=1, max_length=120)]
@@ -66,11 +69,30 @@ class FlightCard(BaseModel):
     results: FlightResults
 
 
+class TransportLeg(BaseModel):
+    mode: Literal["flight", "train", "car", "bus", "ferry", "walk", "other"]
+    origin: Name
+    destination: Name
+    origin_id: PlaceId | None = None
+    destination_id: PlaceId | None = None
+    departure_on: date | None = None
+    detail: Annotated[str, Field(min_length=1, max_length=460)]
+    border_crossing: Name | None = None
+    source_url: Annotated[str, Field(max_length=2000)] | None = None
+    schedule_on_date: bool = False
+    road: SkipJsonSchema[RoadEstimate | None] = None
+    road_url: SkipJsonSchema[str | None] = None
+    crosses_border: SkipJsonSchema[bool] = False
+
+
 class TripStop(BaseModel):
     name: Name
     detail: Annotated[str, Field(min_length=1, max_length=360)]
     place_id: PlaceId | None
     photo_title: Name | None = None
+    transfers: Annotated[list[TransportLeg], Field(max_length=5)] = Field(
+        default_factory=list, exclude_if=lambda transfers: not transfers
+    )
 
 
 class TripDay(BaseModel):
@@ -127,7 +149,13 @@ TOOLS = {
     "show_itinerary": (
         Itinerary,
         (
-            "Покажи пользователю маршрут по дням. Добавляй переезды в описание остановок. "
+            "Покажи маршрут по дням. Переезды перед каждой остановкой добавляй в transfers "
+            "в порядке поездки. Для каждой пересадки на другой транспорт создай отдельный "
+            "участок. Названия одноимённых городов уточняй страной или регионом. "
+            "Для origin_id и destination_id используй только ID из атласа. "
+            "В source_url передавай точную ссылку из результата инструмента, которая "
+            "подтверждает данный участок. schedule_on_date=true только если источник "
+            "показывает расписание на departure_on. "
             "Для кнопки на карте передавай place_id из каталога или выбранного места. "
             "Если у остановки нет известного ID, передавай null. Для реального места "
             "передавай точный заголовок его статьи Википедии на русском или английском "
@@ -189,6 +217,9 @@ class AssistantTools:
     flights: list[FlightCard] = field(default_factory=list)
     itinerary: Itinerary | None = None
     opened_pages: int = 0
+    road_estimates: dict[tuple[str, str], RoadEstimate | None] = field(
+        default_factory=dict
+    )
 
     def available(self, schemas: list[dict]) -> list[dict]:
         if self.settings.browser_socket:
@@ -326,18 +357,95 @@ class AssistantTools:
         return read_public_page(self.settings.browser_socket, query.url)
 
     def show_itinerary(self, itinerary: Itinerary) -> dict:
-        stops = [stop for day in itinerary.days for stop in day.stops if stop.place_id]
-        if stops:
+        stops = [stop for day in itinerary.days for stop in day.stops]
+        transfers = [leg for stop in stops for leg in stop.transfers]
+        ids = {stop.place_id for stop in stops if stop.place_id}
+        ids.update(
+            place_id
+            for leg in transfers
+            for place_id in (leg.origin_id, leg.destination_id)
+            if place_id
+        )
+        places = {}
+        if ids:
             with Session(self.engine) as db:
-                known = set(
-                    db.scalars(
-                        select(Place.id).where(
-                            Place.id.in_({stop.place_id for stop in stops})
-                        )
-                    )
+                places = {
+                    place.id: place
+                    for place in db.scalars(select(Place).where(Place.id.in_(ids)))
+                }
+        for stop in stops:
+            if stop.place_id not in places:
+                stop.place_id = None
+        drive_legs: dict[tuple[str, str], list[TransportLeg]] = {}
+        for leg in transfers:
+            origin = places.get(leg.origin_id)
+            destination = places.get(leg.destination_id)
+            leg.origin_id = origin.id if origin else None
+            leg.destination_id = destination.id if destination else None
+            leg.crosses_border = bool(
+                leg.border_crossing
+                or (
+                    origin
+                    and destination
+                    and origin.country_id
+                    and destination.country_id
+                    and origin.country_id != destination.country_id
                 )
-            for stop in stops:
-                if stop.place_id not in known:
-                    stop.place_id = None
+            )
+            leg.road = None
+            leg.road_url = None
+            if leg.mode != "car":
+                continue
+            start = _road_point(origin, leg.origin)
+            end = _road_point(destination, leg.destination)
+            leg.road_url = driving_link(start, end)
+            if (
+                start != end
+                and origin
+                and destination
+                and (
+                    origin.kind in {"city", "airport"}
+                    and destination.kind in {"city", "airport"}
+                )
+            ):
+                drive_legs.setdefault((start, end), []).append(leg)
+        self.add_road_estimates(drive_legs)
         self.itinerary = itinerary
-        return {"visible_days": len(itinerary.days)}
+        return {
+            "visible_days": len(itinerary.days),
+            "road_estimates": [
+                {
+                    "origin": leg.origin,
+                    "destination": leg.destination,
+                    **leg.road.model_dump(),
+                }
+                for leg in transfers
+                if leg.road is not None
+            ],
+        }
+
+    def add_road_estimates(
+        self, legs: dict[tuple[str, str], list[TransportLeg]]
+    ) -> None:
+        token = self.settings.geoapify_api_key
+        if not token:
+            return
+        pending = [pair for pair in legs if pair not in self.road_estimates][
+            : max(0, 6 - len(self.road_estimates))
+        ]
+        if pending:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                estimates = pool.map(lambda pair: estimate_drive(token, *pair), pending)
+                self.road_estimates.update(zip(pending, estimates, strict=True))
+        for pair, transfers in legs.items():
+            estimate = self.road_estimates.get(pair)
+            if estimate is not None:
+                for leg in transfers:
+                    leg.road = estimate
+                    leg.crosses_border |= len(set(estimate.country_code)) > 1
+
+
+def _road_point(place: Place | None, name: str) -> str:
+    if place and place.kind in {"city", "airport"}:
+        return f"{place.latitude:.6f},{place.longitude:.6f}"
+    return name
