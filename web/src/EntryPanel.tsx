@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowUpRight, ChevronRight, Plane, Search, X } from "lucide-react";
-import { placeName, type Place } from "./api";
+import { placeCountryName, placeName, type Place } from "./api";
 import { entryColor, entryStyles, travelCentre, type DestinationRule, type EntryGuide, type PassportCountry } from "./entry";
 import { passportOptions } from "./passportOptions";
 import { SelectField } from "./SelectField";
@@ -40,6 +40,7 @@ export function EntryPanel({
   const link = guide?.travel_centre ?? travelCentre;
   const rules = new Map(guide?.rules.map((rule) => [rule.country_id, rule]));
   const rule = selected ? ruleFor(selected, rules) : undefined;
+  const countryName = selected && placeCountryName(selected);
   const hasQuery = Boolean(query.trim());
   const list = hasQuery ? results : (guide?.rules.map(({ country }) => country).sort(comparePlaces) ?? []);
   const loadingGuide = !guide && !guideError;
@@ -61,6 +62,7 @@ export function EntryPanel({
     {selected ? <section key={selected.id} className="detail entry-detail" aria-label="Правила для направления">
       <button className="light-button back" onClick={onBack}><ArrowLeft size={16} /> К направлениям</button>
       <h2>{placeName(selected)}</h2>
+      {countryName && rule?.country_id !== selected.country_id && <p className="entry-scope">{countryName}</p>}
       {selected.id !== rule?.country_id && rule && <p className="entry-scope">Правила для направления · {placeName(rule.country)}</p>}
       {loadingGuide ? <p className="empty" role="status">Загружаю справочник…</p> : rule ? <>
         <div className="entry-status">
@@ -110,10 +112,11 @@ export function EntryPanel({
           {list.map((place) => {
             const rule = ruleFor(place, rules);
             const status = entryStyles[rule?.mode ?? "unknown"];
-            const location = place.kind === "city" ? (rule ? placeName(rule.country) : "Город") + " · " : "";
+            const location = placeCountryName(place) ?? (place.kind === "city" ? "Город" : null);
             return <li key={place.id}><button type="button" onClick={() => onChoose(place)}>
               <span className="swatch" style={{ backgroundColor: rule ? entryColor(rule) : status.color }} />
-              <span className="place-text"><strong>{placeName(place)}</strong><small>{location}{status.label}{rule && !rule.verified && " · справочно"}</small></span>
+              <span className="place-text"><strong>{placeName(place)}</strong>
+                <small>{location && location + " · "}{status.label}{rule && !rule.verified && " · справочно"}</small></span>
               <ChevronRight size={16} />
             </button></li>;
           })}

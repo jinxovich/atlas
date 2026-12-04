@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { AtlasMap } from "./AtlasMap";
 import { AtlasHeader, Notice, type AtlasView } from "./AtlasChrome";
 import { AssistantPanel } from "./AssistantPanel";
-import { api, emptyJournal, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
+import { api, emptyJournal, placeCountryName, placeName, RequestError, type Journal, type Kind, type Place, type Visit } from "./api";
 import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
 import type { EntryGuide, PassportCountry } from "./entry";
@@ -19,6 +19,10 @@ import { TripsPanel } from "./TripsPanel";
 import type { Trip } from "./trip";
 
 const allKinds = Object.keys(kinds) as Kind[];
+
+function placeSubtitle(place: Place) {
+  return [kinds[place.kind].singular, placeCountryName(place), place.code].filter(Boolean).join(" · ");
+}
 
 function dateText(date: string | null) {
   if (!date) return "Без даты";
@@ -402,7 +406,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
               </div>
               <div className="detail-title">
                 <PlaceIcon place={selected} />
-                <div><p>{kinds[selected.kind].singular}{selected.code && " · " + selected.code}</p>
+                <div><p>{placeSubtitle(selected)}</p>
                   <h2>{placeName(selected)}</h2></div>
               </div>
               <button className={entry?.marked ? "secondary marked" : "primary"}
@@ -441,7 +445,7 @@ export default function Dashboard({ username, onExpired }: { username: string; o
                         <button type="button" onClick={() => choose(place)}>
                           <PlaceIcon place={place} />
                           <span className="place-text"><strong>{placeName(place)}</strong>
-                            <small>{kinds[place.kind].singular}{place.code && " · " + place.code}</small></span>
+                            <small>{placeSubtitle(place)}</small></span>
                           {visited.has(place.id) ? <Check className="visited-tick" size={17} /> : <ChevronRight size={16} />}
                         </button>
                       </li>
