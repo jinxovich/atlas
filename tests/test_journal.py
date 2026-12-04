@@ -311,6 +311,56 @@ def test_search_can_return_countries_and_cities_together(app):
         assert [place["id"] for place in city.json()] == ["city:NYC"]
 
 
+def test_country_places_list_and_search_only_the_selected_category(app):
+    with Session(app.state.engine) as db:
+        db.add_all(
+            [
+                place("city:BUF", "city", "Буффало", country="country:USA"),
+                place("city:IST", "city", "Стамбул", country="country:TUR", code="IST"),
+                place(
+                    "airport:JFK",
+                    "airport",
+                    "Кеннеди",
+                    country="country:USA",
+                    region="region:NY",
+                    code="JFK",
+                ),
+            ]
+        )
+        db.get(Place, "region:NY").name_local = "Нью-Йорк"
+        db.commit()
+
+    usa = "/api/places/country:USA/children"
+    turkey = "/api/places/country:TUR/children"
+    with TestClient(app) as client:
+        assert client.get(usa, params={"kind": "city"}).status_code == 401
+        assert log_in(client).status_code == 200
+        first = client.get(usa, params={"kind": "city", "limit": 1}).json()
+        second = client.get(
+            usa, params={"kind": "city", "limit": 1, "offset": 1}
+        ).json()
+        assert first["total"] == second["total"] == 2
+        assert first["items"][0]["place"]["id"] == "city:BUF"
+        assert second["items"][0]["place"]["id"] == "city:NYC"
+        assert second["items"][0]["region_name"] == "Нью-Йорк"
+        regions = client.get(usa, params={"kind": "region"}).json()
+        assert [item["place"]["id"] for item in regions["items"]] == ["region:NY"]
+        airports = client.get(turkey, params={"kind": "airport", "q": "ist"}).json()
+        assert airports["total"] == 1
+        assert [item["place"]["id"] for item in airports["items"]] == ["airport:IST"]
+        assert client.get(usa, params={"kind": "airport", "q": "ist"}).json() == {
+            "items": [],
+            "total": 0,
+        }
+        assert client.get(usa, params={"kind": "country"}).status_code == 422
+        assert (
+            client.get(
+                "/api/places/region:NY/children", params={"kind": "city"}
+            ).status_code
+            == 404
+        )
+
+
 def test_accounts_have_independent_marks_and_visit_ids(app):
     with TestClient(app) as first, TestClient(app) as second:
         assert log_in(first).status_code == 200
