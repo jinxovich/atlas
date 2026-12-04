@@ -3,6 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
     select,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
 
@@ -45,6 +47,9 @@ class Place(Base):
     code: Mapped[str | None] = mapped_column(String(24))
     scheduled_iata: Mapped[str | None] = mapped_column(String(3), index=True)
     importance: Mapped[int] = mapped_column(BigInteger, default=0)
+    atlas_listed: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true()
+    )
 
 
 _country = Place.__table__.alias("place_country")

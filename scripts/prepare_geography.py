@@ -3,6 +3,7 @@ import csv
 import gzip
 import io
 import json
+import re
 import shutil
 from collections import Counter
 from pathlib import Path
@@ -24,13 +25,17 @@ SOURCES = {
     "alternateNamesV2.zip": "https://download.geonames.org/export/dump/alternateNamesV2.zip",
     "airports.csv": "https://raw.githubusercontent.com/davidmegginson/ourairports-data/main/airports.csv",
 }
-AIRPORT_TYPES = {
-    "large_airport",
-    "medium_airport",
-    "small_airport",
-    "seaplane_base",
-    "closed",
-}
+CITY_POPULATION_MINIMUM = 10_000
+CITY_CENTRE_CODES = {"PPLC", "PPLA", "PPLG"}
+CITY_SETTLEMENT_CODES = {"PPL", "PPLA2", "PPLA3", "PPLA4", "PPLA5"}
+RUNWAY_AIRPORT_TYPES = {"large_airport", "medium_airport", "small_airport"}
+CLOSED_AIRPORT_TYPES = {"closed", "closed_airport"}
+AIRPORT_TYPES = RUNWAY_AIRPORT_TYPES | CLOSED_AIRPORT_TYPES | {"seaplane_base"}
+AIR_BASE_NAME = re.compile(
+    r"\b(?:air\s*(?:force\s+)?base|air station|military airfield|"
+    r"afb|raf|raaf base|авиабаза|военный аэродром)\b",
+    re.IGNORECASE,
+)
 # GeoNames codes with no corresponding Natural Earth country. Keep these labels
 # separate from the catalog links used to look up entry rules.
 TERRITORY_COUNTRIES = {
@@ -95,6 +100,7 @@ def place(
     aliases=(),
     importance=0,
     scheduled_iata=None,
+    atlas_listed=True,
 ):
     terms = dict.fromkeys(
         normalize(str(term)) for term in (name, local, code, *aliases) if term
@@ -113,6 +119,7 @@ def place(
         "code": code[:24] or None,
         "scheduled_iata": scheduled_iata,
         "importance": importance,
+        "atlas_listed": atlas_listed,
     }
 
 
@@ -207,6 +214,12 @@ def city_rows(
             if len(row) < 19:
                 continue
             identifier, name, ascii_name, alternative_names = row[:4]
+            feature_code = row[7]
+            population = int(row[14] or 0)
+            atlas_listed = feature_code in CITY_CENTRE_CODES or (
+                feature_code in CITY_SETTLEMENT_CODES
+                and population >= CITY_POPULATION_MINIMUM
+            )
             country_code = row[8]
             country = countries.get(country_code)
             territory_country_name = (
@@ -235,29 +248,43 @@ def city_rows(
                 territory_country_name=territory_country_name,
                 region=region,
                 aliases=(ascii_name, *aliases),
-                importance=int(row[14] or 0) + 1,
+                importance=population + 1,
+                atlas_listed=atlas_listed,
             )
+
+
+def civilian_airport_name(name: str) -> str:
+    return "/".join(
+        part for part in name.split("/") if not AIR_BASE_NAME.search(part)
+    ).strip()
 
 
 def airport_rows(path, countries, airport_regions, local_names):
     rankings = {"large_airport": 250000, "medium_airport": 12000, "small_airport": 600}
     with path.open(encoding="utf-8-sig", newline="") as source:
         for row in csv.DictReader(source):
+            airport_type = row["type"]
             if (
-                row["type"] not in AIRPORT_TYPES
+                airport_type not in AIRPORT_TYPES
                 or not row["latitude_deg"]
                 or not row["longitude_deg"]
             ):
                 continue
+            scheduled = row["scheduled_service"] == "yes"
+            name = row["name"]
+            local = local_names.get(row.get("icao_code", row["gps_code"]).upper(), "")
+            civilian_name = (
+                civilian_airport_name(name)
+                if scheduled and airport_type in RUNWAY_AIRPORT_TYPES
+                else ""
+            )
             yield place(
                 f"airport:{row['id']}",
                 "airport",
-                row["name"],
+                civilian_name or name,
                 row["latitude_deg"],
                 row["longitude_deg"],
-                local=local_names.get(
-                    row.get("icao_code", row["gps_code"]).upper(), ""
-                ),
+                local=civilian_airport_name(local) if civilian_name else local,
                 code=row["iata_code"] or row["ident"],
                 country=countries.get(row["iso_country"]),
                 region=airport_regions.get(row["iso_region"]),
@@ -268,11 +295,12 @@ def airport_rows(path, countries, airport_regions, local_names):
                     row["local_code"],
                     row["keywords"],
                 ),
-                importance=rankings.get(row["type"], 1),
+                importance=rankings.get(airport_type, 1),
+                atlas_listed=bool(civilian_name),
                 scheduled_iata=(
                     row["iata_code"]
-                    if row["scheduled_service"] == "yes"
-                    and row["type"] != "closed"
+                    if scheduled
+                    and airport_type not in CLOSED_AIRPORT_TYPES
                     and len(row["iata_code"]) == 3
                     and row["iata_code"].isascii()
                     and row["iata_code"].isalpha()

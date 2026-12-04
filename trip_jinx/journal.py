@@ -86,8 +86,12 @@ class VisitInfo(BaseModel):
     date: str | None
 
 
+class JournalPlace(PlaceInfo):
+    atlas_listed: bool
+
+
 class JournalEntry(BaseModel):
-    place: PlaceInfo
+    place: JournalPlace
     marked: bool = False
     visits: list[VisitInfo] = Field(default_factory=list)
 
@@ -128,7 +132,7 @@ def places(
     country: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=24, ge=1, le=50),
 ):
-    statement = select(Place)
+    statement = select(Place).where(Place.atlas_listed)
     if kind:
         statement = statement.where(Place.kind.in_(kind))
     if country:
@@ -155,7 +159,10 @@ def cities_in_bounds(
     statement = (
         select(Place)
         .where(
-            Place.kind == "city", Place.latitude.between(south, north), longitude_range
+            Place.kind == "city",
+            Place.atlas_listed,
+            Place.latitude.between(south, north),
+            longitude_range,
         )
         .order_by(Place.importance.desc(), Place.id)
         .limit(limit)
@@ -181,7 +188,10 @@ def country_places(
         raise HTTPException(404, "Страна не найдена.")
 
     statement = match_places(
-        select(Place).where(Place.country_id == country_id, Place.kind == kind), q
+        select(Place).where(
+            Place.country_id == country_id, Place.kind == kind, Place.atlas_listed
+        ),
+        q,
     )
     total = (
         db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
@@ -213,7 +223,7 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
         select(Place).join(Mark).where(Mark.account_id == account.id)
     ):
         entries[place.id] = JournalEntry(
-            place=PlaceInfo.model_validate(place), marked=True
+            place=JournalPlace.model_validate(place), marked=True
         )
     visits = db.execute(
         select(Visit, Place)
@@ -223,7 +233,7 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
     )
     for visit, place in visits:
         if place.id not in entries:
-            entries[place.id] = JournalEntry(place=PlaceInfo.model_validate(place))
+            entries[place.id] = JournalEntry(place=JournalPlace.model_validate(place))
         entries[place.id].visits.append(VisitInfo.model_validate(visit))
 
     visited: dict[str, set[str]] = {kind: set() for kind in KINDS}
@@ -239,7 +249,7 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
     inherited = visited_ids.difference(entries)
     if inherited:
         for place in db.scalars(select(Place).where(Place.id.in_(inherited))):
-            entries[place.id] = JournalEntry(place=PlaceInfo.model_validate(place))
+            entries[place.id] = JournalEntry(place=JournalPlace.model_validate(place))
 
     return Journal(
         entries=sorted(
