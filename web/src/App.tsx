@@ -2,6 +2,7 @@ import { ArrowRight, LoaderCircle, Luggage, Map, Plane } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { Notice } from "./AtlasChrome";
+import { activateOfflineAccount } from "./offlineTrips";
 
 interface AccountSession {
   username: string;
@@ -60,6 +61,9 @@ export function App() {
   const [account, setAccount] = useState<AccountSession | null | undefined>(undefined);
   const [showLogin, setShowLogin] = useState(false);
   const expired = useCallback(() => setAccount(null), []);
+  useEffect(() => {
+    if (account) void activateOfflineAccount(account.username).catch(() => {});
+  }, [account]);
   useEffect(() => {
     const controller = new AbortController();
     api<AccountSession>("/auth/session", { signal: controller.signal }).then(setAccount).catch(() => {

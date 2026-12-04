@@ -39,6 +39,7 @@ export interface Itinerary {
       detail: string;
       place_id: string | null;
       photo_title: string | null;
+      address?: string | null;
       transfers?: TransportLeg[];
     }[];
   }[];

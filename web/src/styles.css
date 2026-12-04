@@ -186,6 +186,10 @@ a { color: inherit; }
 .kinds button:hover { color: var(--text); background: var(--wash); }
 .list-title { display: flex; align-items: baseline; gap: 8px; font-size: .86rem; font-weight: 650; margin: 0 0 4px; }
 .list-title span { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+.place-list-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.place-list-heading .list-title { margin: 0; }
+.place-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.bookmark-toggle[aria-pressed="true"] { color: var(--accent-strong); background: var(--selection); }
 .place-list, .visit-list { margin: 0; padding: 0; list-style: none; }
 .place-list li + li { border-top: 1px solid var(--rule); }
 .place-list button {
@@ -202,6 +206,7 @@ a { color: inherit; }
 .place-list button:hover { background: var(--wash); }
 .place-list button > svg { margin-left: auto; color: var(--muted); }
 .place-list button > .visited-tick { color: var(--accent); }
+.place-list button > .place-bookmark { color: var(--accent); margin-left: 0; flex: none; }
 .place-icon { display: grid; place-items: center; flex: none; width: 29px; height: 32px; color: var(--accent); }
 .place-icon.airport { color: var(--accent-strong); }
 .place-icon.region { color: var(--muted); }
@@ -511,8 +516,8 @@ a { color: inherit; }
   .guest-country-card { left: 9px; bottom: 34px; }
   .map-card { grid-row: 1; height: var(--mobile-map-height); box-shadow: inset 0 -1px var(--rule); }
   .map-viewport { bottom: auto; height: var(--mobile-map-height); }
-  .workspace.show-trips .map-card { height: 0; }
-  .workspace.show-trips .map-viewport { visibility: hidden; }
+  .workspace.show-trips:not(.has-trip-route) .map-card { height: 0; }
+  .workspace.show-trips:not(.has-trip-route) .map-viewport { visibility: hidden; }
   .side-panel { grid-row: 2; scroll-margin-top: var(--header-height); overflow: visible; border: 0; }
   .panel-head { padding: 19px 16px 14px; }
   .panel-head h1 + .stats { margin-top: 13px; }
