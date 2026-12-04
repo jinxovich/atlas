@@ -5,18 +5,22 @@
   --ease-enter: cubic-bezier(.2, .75, .3, 1);
 }
 
-.view-switch::after {
+.view-switch::after,
+.account:has(> .profile-button[aria-pressed="true"])::after {
   content: "";
   position: absolute;
   left: 0;
   bottom: 0;
-  width: var(--tab-width, 0px);
   height: 2px;
-  transform: translateX(var(--tab-offset, 0px));
   background: var(--highlight);
-  opacity: 0;
   pointer-events: none;
 }
+.view-switch::after {
+  width: var(--tab-width, 0px);
+  transform: translateX(var(--tab-offset, 0px));
+  opacity: 0;
+}
+.account:has(> .profile-button[aria-pressed="true"])::after { right: 0; }
 .view-switch[data-current="true"]::after { opacity: 1; }
 .view-switch[data-current="false"]::after { display: none; }
 

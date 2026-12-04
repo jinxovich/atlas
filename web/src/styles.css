@@ -80,7 +80,7 @@ a { color: inherit; }
 .view-switch button { padding: 2px 14px; }
 .view-switch button[aria-pressed="true"] { color: var(--text); font-weight: 650; }
 .view-switch button:hover, .projection button:hover { color: var(--text); background: var(--wash); }
-.account { display: flex; align-items: center; justify-self: end; gap: 12px; }
+.account { display: flex; align-items: center; align-self: stretch; justify-self: end; gap: 12px; position: relative; }
 .owner { color: var(--muted); font-size: .85rem; }
 .profile-button {
   display: inline-flex;
