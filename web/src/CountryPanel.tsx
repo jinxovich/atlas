@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarDays, Check, Flag, Plane, Search, X } from "lucide-react";
+import { ArrowDownAZ, ArrowLeft, CalendarDays, Check, Flag, Plane, Search, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, placeName, type Journal, type Kind, type Place } from "./api";
 import { CountryFlag, kinds, PlaceIcon } from "./PlaceIcon";
@@ -23,6 +23,7 @@ const numbers = new Intl.NumberFormat("ru");
 
 interface PlaceListProps {
   browse: CountryBrowse;
+  sortByRegion: boolean;
   visited: Set<string>;
   marked: Set<string>;
   count: number;
@@ -32,7 +33,7 @@ interface PlaceListProps {
   showError: (error: unknown, display: (message: string) => void) => void;
 }
 
-function CountryPlaceList({ browse, visited, marked, count, pending, onPick, onMark, showError }: PlaceListProps) {
+function CountryPlaceList({ browse, sortByRegion, visited, marked, count, pending, onPick, onMark, showError }: PlaceListProps) {
   const { country: { id }, kind, query } = browse;
   const [page, setPage] = useState<CountryPlacesPage | null>(null);
   const [offset, setOffset] = useState(0);
@@ -46,6 +47,7 @@ function CountryPlaceList({ browse, visited, marked, count, pending, onPick, onM
     setError("");
     const timeout = window.setTimeout(async () => {
       const params = new URLSearchParams({ kind, q: query, offset: String(offset) });
+      if (sortByRegion) params.set("sort", "region");
       try {
         const next = await api<CountryPlacesPage>(`/places/${encodeURIComponent(id)}/children?${params}`, {
           signal: controller.signal,
@@ -60,7 +62,7 @@ function CountryPlaceList({ browse, visited, marked, count, pending, onPick, onM
       }
     }, !offset && query ? 160 : 0);
     return () => { window.clearTimeout(timeout); controller.abort(); };
-  }, [id, kind, query, offset, retry, showError]);
+  }, [id, kind, query, sortByRegion, offset, retry, showError]);
 
   return <>
     {!!page?.total && !query && <div className="country-progress">
@@ -111,6 +113,7 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
   onMark, showError, visits }: Props) {
   const { country, kind, query } = browse;
   const [visitsOpen, setVisitsOpen] = useState(false);
+  const [sortByRegion, setSortByRegion] = useState(false);
   const visited = new Set(journal.visited_ids);
   const marked = new Set<string>();
   const counts = { city: 0, region: 0, airport: 0 };
@@ -122,13 +125,16 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
   const isMarked = marked.has(country.id);
   const isVisited = visited.has(country.id);
   const search = query.trim();
+  const regionOrder = sortByRegion && kind !== "region";
 
   return <section className="country-panel">
     <header className="country-header">
       <button type="button" className="light-button country-back" onClick={onBack}><ArrowLeft size={16} />{backLabel}</button>
       <div className="country-heading">
-        <CountryFlag code={country.code} />
-        <h1>{placeName(country)}</h1>
+        <div className="country-title">
+          <CountryFlag code={country.code} />
+          <h1 title={placeName(country)}>{placeName(country)}</h1>
+        </div>
         <div className="country-actions">
           <button type="button" className="icon-button" aria-label="Визиты" title="Визиты" aria-expanded={visitsOpen}
             aria-controls="country-visits" onClick={() => setVisitsOpen((value) => !value)}><CalendarDays size={18} /></button>
@@ -156,7 +162,10 @@ export function CountryPanel({ browse, journal, pending, onBrowseChange, onBack,
       {query && <button type="button" className="icon-button" aria-label="Очистить поиск по стране"
         onClick={() => onBrowseChange(kind, "")}><X size={16} /></button>}
     </label>
-    <CountryPlaceList key={kind + ":" + search} browse={{ ...browse, query: search }} visited={visited} marked={marked}
-      count={counts[kind]} pending={pending} onPick={onPick} onMark={onMark} showError={showError} />
+    {kind !== "region" && <button type="button" className="country-sort" aria-pressed={sortByRegion}
+      onClick={() => setSortByRegion((value) => !value)}><ArrowDownAZ size={16} />По регионам</button>}
+    <CountryPlaceList key={`${kind}:${regionOrder}:${search}`} browse={{ ...browse, query: search }}
+      sortByRegion={regionOrder} visited={visited} marked={marked} count={counts[kind]} pending={pending}
+      onPick={onPick} onMark={onMark} showError={showError} />
   </section>;
 }
