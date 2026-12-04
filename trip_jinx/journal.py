@@ -57,6 +57,11 @@ class CountryPlaces(BaseModel):
     total: int
 
 
+class CountryRegion(BaseModel):
+    id: str
+    name: str
+
+
 class VisitDate(BaseModel):
     date: str | None = None
 
@@ -175,6 +180,19 @@ def place_detail(place_id: str, db: Db):
     return known_place(db, place_id)
 
 
+@router.get("/places/{country_id}/regions")
+def country_regions(country_id: str, db: Db) -> list[CountryRegion]:
+    if known_place(db, country_id).kind != "country":
+        raise HTTPException(404, "Страна не найдена.")
+
+    rows = db.execute(
+        select(Place.id, func.coalesce(Place.name_local, Place.name)).where(
+            Place.country_id == country_id, Place.kind == "region", Place.atlas_listed
+        )
+    )
+    return [CountryRegion(id=region_id, name=name) for region_id, name in rows]
+
+
 @router.get("/places/{country_id}/children")
 def country_places(
     country_id: str,
@@ -183,18 +201,16 @@ def country_places(
     q: str = Query(default="", max_length=100),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=24, ge=1, le=50),
-    sort: Literal["default", "region"] = "default",
+    region_id: str | None = Query(default=None, max_length=100),
 ) -> CountryPlaces:
     if known_place(db, country_id).kind != "country":
         raise HTTPException(404, "Страна не найдена.")
 
-    region = aliased(Place)
-    region_name = func.coalesce(region.name_local, region.name)
     statement = select(Place).where(
         Place.country_id == country_id, Place.kind == kind, Place.atlas_listed
     )
-    if sort == "region" and kind != "region":
-        statement = statement.order_by(region_name.asc().nulls_last(), region.id)
+    if region_id is not None and kind != "region":
+        statement = statement.where(Place.region_id == region_id)
     statement = match_places(statement, q)
     total = (
         db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
@@ -203,8 +219,9 @@ def country_places(
     if offset >= total:
         return CountryPlaces(items=[], total=total)
 
+    region = aliased(Place)
     rows = db.execute(
-        statement.add_columns(region_name)
+        statement.add_columns(func.coalesce(region.name_local, region.name))
         .outerjoin(region, Place.region_id == region.id)
         .offset(offset)
         .limit(limit)
