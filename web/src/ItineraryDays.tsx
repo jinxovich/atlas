@@ -4,7 +4,7 @@ import type { Itinerary, TransportLeg } from "./assistantApi";
 import { scrollBehavior } from "./motion";
 import { StopPhoto } from "./StopPhoto";
 
-const transportModes = {
+export const transportModes = {
   flight: { label: "Самолёт", icon: Plane },
   train: { label: "Поезд", icon: TrainFront },
   car: { label: "Автомобиль", icon: Car },
@@ -55,7 +55,7 @@ function TransferCard({ leg }: { leg: TransportLeg }) {
   </li>;
 }
 
-function dayHeading(title: string, index: number) {
+export function dayHeading(title: string, index: number) {
   const description = title.replace(/^\s*(?:день|day)\s+\d+(?:\s*[.:·—–-]\s*|\s+|$)/iu, "").trim();
   return `День ${index + 1}${description ? ` · ${description}` : ""}`;
 }
@@ -83,6 +83,7 @@ export function ItineraryDays({ itinerary, turnId, onPlace, dayIndex: onlyDay, f
         </ul>}
         <div ref={focusedStop?.index === stopIndex ? stopCard : undefined} tabIndex={focusedStop?.index === stopIndex ? -1 : undefined}>
           <strong>{onlyDay !== undefined && <span className="trip-stop-number">{stopIndex + 1}</span>}{stop.name}</strong>
+          {stop.address && <p className="trip-stop-address">{stop.address}</p>}
           <p>{stop.detail}</p>
           {(stop.photo_title || stop.place_id) && <StopPhoto turnId={turnId}
             dayIndex={dayIndex} stopIndex={stopIndex} name={stop.name} />}

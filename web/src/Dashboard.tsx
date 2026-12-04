@@ -13,6 +13,7 @@ import { EntryPanel } from "./EntryPanel";
 import type { EntryGuide, PassportCountry } from "./entry";
 import { FlightsPanel, type FlightAirport } from "./FlightsPanel";
 import { scrollBehavior, useContentEntrance } from "./motion";
+import { clearOfflineTrips } from "./offlineTrips";
 import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
@@ -276,6 +277,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     setPending(true);
     try {
       await api("/auth/logout", { method: "POST" });
+      await clearOfflineTrips().catch(() => {});
       onExpired();
     } catch (error) {
       showError(error, setNotice);
@@ -384,6 +386,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
             showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
+            username={username}
             onPlace={showPlaceOnMap} onRoute={showTripRoute} onShowMap={showTripMap} focusedStop={focusedStop}
             journalEntries={journal.entries} onJournalChange={() => void reload()}
             onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />

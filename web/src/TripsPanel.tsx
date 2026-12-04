@@ -3,10 +3,12 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api, placeName, type Journal } from "./api";
 import { ItineraryDays } from "./ItineraryDays";
 import { useContentEntrance } from "./motion";
+import { OfflineTripActions } from "./OfflineTripActions";
 import { currentTripDay, type RouteStop, type Trip, type TripDetails, type TripRoute, type TripStatus } from "./trip";
 import "./TripsPanel.css";
 
 interface Props {
+  username: string;
   trips: Trip[] | null;
   loadError: string;
   onRetry: () => void;
@@ -66,7 +68,7 @@ function SavedItinerary({ trip, route, onPlace, onRoute, onShowMap, focusedStop 
   </section>;
 }
 
-export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onRoute, onShowMap, focusedStop, onTripChange,
+export function TripsPanel({ username, trips, loadError, onRetry, onPlan, onPlace, onRoute, onShowMap, focusedStop, onTripChange,
   journalEntries, onJournalChange, showError }: Props) {
   const [category, setCategory] = useState<TripStatus>("planned");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -212,8 +214,12 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onRoute
             {active.status === "planned" ? <><Check size={16} /> Завершить поездку</> : <><Undo2 size={16} /> Вернуть в планы</>}
           </button>
         </div>}
-        {route ? <SavedItinerary key={active.id} trip={active} route={route} onPlace={onPlace}
-          onRoute={onRoute} onShowMap={onShowMap} focusedStop={focusedStop} />
+        {route ? <>
+          {!completing && <OfflineTripActions key={active.id} username={username} trip={active}
+            dates={dates(active)} itinerary={route.itinerary} />}
+          <SavedItinerary key={active.id} trip={active} route={route} onPlace={onPlace}
+            onRoute={onRoute} onShowMap={onShowMap} focusedStop={focusedStop} />
+        </>
           : hasRoute && (routeError ? <div>
             <p className="notice" role="alert">{routeError}</p>
             <button className="light-button" type="button" onClick={() => setRouteRetry((value) => value + 1)}>Повторить</button>
