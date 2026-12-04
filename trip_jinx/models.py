@@ -78,6 +78,21 @@ class Account(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class AccountActivity(Base):
+    __tablename__ = "account_activity"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('visit_added', 'trip_created')", name="account_activity_action"
+        ),
+        Index("ix_account_activity_time", "occurred_at", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    action: Mapped[str] = mapped_column(String(16))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Mark(Base):
     __tablename__ = "marks"
 

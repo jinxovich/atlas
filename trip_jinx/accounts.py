@@ -1,21 +1,28 @@
 from argparse import ArgumentParser
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, SecretStr, field_validator
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import AfterValidator, BaseModel, ConfigDict, SecretStr
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .auth import CurrentAccount, is_owner, password_hasher
 from .config import Settings
 from .db import Db, make_engine
-from .models import Account
+from .models import Account, AccountActivity
 from .owner import ask_password
 
 router = APIRouter(prefix="/api/accounts")
 INVALID_USERNAME = "Укажи логин до 80 символов без пробелов по краям."
+
+
+def restore_sqlite_timezone(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+AccountTimestamp = Annotated[datetime, AfterValidator(restore_sqlite_timezone)]
 
 
 class NewAccount(BaseModel):
@@ -27,15 +34,22 @@ class AccountSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     username: str
-    created_at: datetime | None
-    last_login_at: datetime | None
+    created_at: AccountTimestamp | None
+    last_login_at: AccountTimestamp | None
 
-    @field_validator("created_at", "last_login_at")
-    @classmethod
-    def restore_sqlite_timezone(cls, value: datetime | None) -> datetime | None:
-        if value is not None and value.tzinfo is None:
-            return value.replace(tzinfo=UTC)
-        return value
+
+class ActivitySummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    username: str
+    action: Literal["visit_added", "trip_created"]
+    occurred_at: AccountTimestamp
+
+
+class ActivityPage(BaseModel):
+    events: list[ActivitySummary]
+    next_before: int | None
 
 
 def require_owner(account: CurrentAccount, request: Request) -> None:
@@ -68,6 +82,34 @@ def create_account(db: Session, username: str, password: str) -> Account:
 @router.get("", response_model=list[AccountSummary])
 def list_accounts(db: Db, _owner: OwnerOnly):
     return db.scalars(select(Account).order_by(Account.username)).all()
+
+
+@router.get("/activity", response_model=ActivityPage)
+def list_activity(
+    db: Db,
+    _owner: OwnerOnly,
+    before: Annotated[int | None, Query(ge=1, le=2_147_483_647)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+):
+    activity = AccountActivity
+    query = select(
+        activity.id, Account.username, activity.action, activity.occurred_at
+    ).join(Account, Account.id == activity.account_id)
+    if before is not None:
+        cursor = (
+            select(activity.occurred_at, activity.id)
+            .where(activity.id == before)
+            .correlate(None)
+            .scalar_subquery()
+        )
+        query = query.where(tuple_(activity.occurred_at, activity.id) < cursor)
+    rows = db.execute(
+        query.order_by(activity.occurred_at.desc(), activity.id.desc()).limit(limit + 1)
+    ).all()
+    return {
+        "events": rows[:limit],
+        "next_before": rows[limit - 1].id if len(rows) > limit else None,
+    }
 
 
 @router.post("", response_model=AccountSummary, status_code=201)
