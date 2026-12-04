@@ -511,8 +511,8 @@ a { color: inherit; }
   .guest-country-card { left: 9px; bottom: 34px; }
   .map-card { grid-row: 1; height: var(--mobile-map-height); box-shadow: inset 0 -1px var(--rule); }
   .map-viewport { bottom: auto; height: var(--mobile-map-height); }
-  .workspace.show-trips .map-card { height: 0; }
-  .workspace.show-trips .map-viewport { visibility: hidden; }
+  .workspace.show-trips:not(.has-trip-route) .map-card { height: 0; }
+  .workspace.show-trips:not(.has-trip-route) .map-viewport { visibility: hidden; }
   .side-panel { grid-row: 2; scroll-margin-top: var(--header-height); overflow: visible; border: 0; }
   .panel-head { padding: 19px 16px 14px; }
   .panel-head h1 + .stats { margin-top: 13px; }

@@ -16,7 +16,7 @@ import { scrollBehavior, useContentEntrance } from "./motion";
 import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
-import type { Trip } from "./trip";
+import type { RouteStop, Trip } from "./trip";
 import { visitDraft, VisitEditor, type DraftVisit } from "./VisitEditor";
 
 const allKinds = Object.keys(kinds) as Kind[];
@@ -66,6 +66,9 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const [trips, setTrips] = useState<Trip[] | null>(null);
   const [tripsError, setTripsError] = useState("");
   const [tripsRefresh, setTripsRefresh] = useState(0);
+  const [routeStops, setRouteStops] = useState<RouteStop[]>([]);
+  const [routeFocus, setRouteFocus] = useState<{ placeId?: string } | null>(null);
+  const [focusedStop, setFocusedStop] = useState<{ index: number } | null>(null);
   const loadVersion = useRef(0);
   const pickVersion = useRef(0);
   const sidePanel = useRef<HTMLElement>(null);
@@ -298,6 +301,19 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
+  const showTripRoute = useCallback((stops: RouteStop[]) => {
+    setRouteStops(stops);
+    setRouteFocus(null);
+    setFocusedStop(null);
+  }, []);
+
+  function showTripMap(placeId?: string) {
+    setRouteFocus({ placeId });
+    if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
+  }
+
+  const focusTripStop = useCallback((index: number) => setFocusedStop({ index }), []);
+
   const entry = journal.entries.find(({ place }) => place.id === selected?.id);
   const visited = new Set(journal.visited_ids);
   const list = view === "journal"
@@ -345,7 +361,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
           onClick={() => switchView("profile")}><CircleUserRound size={20} /><span className="owner">{username}</span></button>
       </AtlasHeader>
 
-      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
+      <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}${routeStops.length && view === "trips" ? " has-trip-route" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Личный кабинет" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
           {view === "profile" ? <ProfilePanel username={username} canManageAccounts={canManageAccounts}
@@ -354,7 +370,8 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
             showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
-            onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
+            onPlace={showPlaceOnMap} onRoute={showTripRoute} onShowMap={showTripMap} focusedStop={focusedStop}
+            onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
               onBack={() => { setShowFlights(false); showPanelOnMobile(); }} showError={showError} />
@@ -452,6 +469,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
           </div>
         </aside>
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
+          routeStops={view === "trips" ? routeStops : undefined} routeFocus={routeFocus} onRouteStop={focusTripStop}
           flightSelection={showFlights} entryMode={view === "entry"} entryRules={guide?.rules} />
       </div>
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}

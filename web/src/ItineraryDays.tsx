@@ -1,5 +1,7 @@
 import { Bus, Car, Footprints, MapPin, Plane, Route, Ship, TrainFront } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { Itinerary, TransportLeg } from "./assistantApi";
+import { scrollBehavior } from "./motion";
 import { StopPhoto } from "./StopPhoto";
 
 const transportModes = {
@@ -58,25 +60,36 @@ function dayHeading(title: string, index: number) {
   return `День ${index + 1}${description ? ` · ${description}` : ""}`;
 }
 
-export function ItineraryDays({ itinerary, turnId, onPlace }: {
+export function ItineraryDays({ itinerary, turnId, onPlace, dayIndex: onlyDay, focusedStop }: {
   itinerary: Itinerary;
   turnId: string;
   onPlace: (id: string) => void;
+  dayIndex?: number;
+  focusedStop?: { index: number } | null;
 }) {
+  const stopCard = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focusedStop || !stopCard.current) return;
+    stopCard.current.focus({ preventScroll: true });
+    stopCard.current.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
+  }, [focusedStop]);
+
   return <ol className="assistant-days">
-    {itinerary.days.map((day, dayIndex) => <li key={dayIndex}>
+    {itinerary.days.map((day, dayIndex) => (onlyDay === undefined || dayIndex === onlyDay) && <li key={dayIndex}>
       <h4>{dayHeading(day.title, dayIndex)}</h4>
       <ul>{day.stops.map((stop, stopIndex) => <li key={stopIndex}>
         {!!stop.transfers?.length && <ul aria-label="Переезды перед остановкой">
           {stop.transfers.map((leg, index) => <TransferCard key={index} leg={leg} />)}
         </ul>}
-        <strong>{stop.name}</strong>
-        <p>{stop.detail}</p>
-        {(stop.photo_title || stop.place_id) && <StopPhoto turnId={turnId}
-          dayIndex={dayIndex} stopIndex={stopIndex} name={stop.name} />}
-        {stop.place_id && <button className="assistant-map-link" type="button" onClick={() => onPlace(stop.place_id!)}>
-          <MapPin size={14} /> На карте
-        </button>}
+        <div ref={focusedStop?.index === stopIndex ? stopCard : undefined} tabIndex={focusedStop?.index === stopIndex ? -1 : undefined}>
+          <strong>{onlyDay !== undefined && <span className="trip-stop-number">{stopIndex + 1}</span>}{stop.name}</strong>
+          <p>{stop.detail}</p>
+          {(stop.photo_title || stop.place_id) && <StopPhoto turnId={turnId}
+            dayIndex={dayIndex} stopIndex={stopIndex} name={stop.name} />}
+          {stop.place_id && <button className="assistant-map-link" type="button" onClick={() => onPlace(stop.place_id!)}>
+            <MapPin size={14} /> На карте
+          </button>}
+        </div>
       </li>)}</ul>
     </li>)}
   </ol>;

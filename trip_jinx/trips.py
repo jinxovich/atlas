@@ -10,7 +10,8 @@ from sqlalchemy.exc import IntegrityError
 from .assistant_tools import Itinerary
 from .auth import CurrentAccount
 from .db import Db
-from .models import AccountActivity, AssistantTurn, Trip
+from .journal import PlaceInfo
+from .models import AccountActivity, AssistantTurn, Place, Trip
 
 router = APIRouter(prefix="/api/trips")
 TripStatus = Literal["planned", "completed"]
@@ -44,6 +45,11 @@ class TripInfo(NewTrip):
 class TripChanges(BaseModel):
     details: TripDetails | None = None
     status: TripStatus | None = None
+
+
+class TripRoute(BaseModel):
+    itinerary: Itinerary
+    places: list[PlaceInfo]
 
 
 def owned_trip(db: Db, account_id: int, trip_id: UUID) -> Trip:
@@ -131,6 +137,21 @@ def trip_itinerary(trip_id: UUID, db: Db, account: CurrentAccount):
     if trip.assistant_turn_id is None:
         raise HTTPException(404, "Маршрут не найден.")
     return saved_itinerary(db, account.id, trip.assistant_turn_id)
+
+
+@router.get("/{trip_id}/route", response_model=TripRoute)
+def trip_route(trip_id: UUID, db: Db, account: CurrentAccount):
+    itinerary = trip_itinerary(trip_id, db, account)
+    place_ids = {
+        stop.place_id for day in itinerary.days for stop in day.stops if stop.place_id
+    }
+    places = (
+        db.scalars(select(Place).where(Place.id.in_(place_ids))) if place_ids else []
+    )
+    return TripRoute(
+        itinerary=itinerary,
+        places=[PlaceInfo.model_validate(place) for place in places],
+    )
 
 
 @router.patch("/{trip_id}", response_model=TripInfo)

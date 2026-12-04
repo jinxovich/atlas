@@ -2,6 +2,8 @@ import { Earth, LocateFixed, Map as MapIcon, Minus, Plus } from "lucide-react";
 import type { Feature, FeatureCollection, Geometry, Point } from "geojson";
 import {
   Map as MapLibre,
+  LngLatBounds,
+  Marker,
   Popup,
   setWorkerUrl,
   type ExpressionSpecification,
@@ -15,6 +17,7 @@ import type { Journal, Place } from "./api";
 import { api, placeName } from "./api";
 import { entryColor, entryStyles, type DestinationRule, type EntryMode } from "./entry";
 import { prefersReducedMotion } from "./motion";
+import type { RouteStop } from "./trip";
 
 setWorkerUrl(workerUrl);
 
@@ -125,6 +128,7 @@ const style: StyleSpecification = {
     "catalog-cities": { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
     points: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
     selection: { type: "geojson", data: EMPTY_POINTS, promoteId: "place_id" },
+    "trip-route": { type: "geojson", data: EMPTY_POINTS },
   },
   layers: [
     { id: "ocean", type: "background", paint: { "background-color": "#e0d6f2" } },
@@ -188,6 +192,8 @@ const style: StyleSpecification = {
     },
     { id: "selected-point", type: "circle", source: "selection",
       paint: { "circle-radius": 7, "circle-color": selectedStroke, "circle-stroke-width": 1.5, "circle-stroke-color": "#fff" } },
+    { id: "trip-line", type: "line", source: "trip-route",
+      paint: { "line-color": "#6242a3", "line-width": 2.5, "line-dasharray": [2, 2] } },
   ],
 };
 
@@ -204,9 +210,12 @@ interface Props {
   flightSelection?: boolean;
   entryMode: boolean;
   entryRules?: DestinationRule[];
+  routeStops?: RouteStop[];
+  routeFocus?: { placeId?: string } | null;
+  onRouteStop?: (index: number) => void;
 }
 
-export function AtlasMap({ journal, selected, onPick, flightSelection = false, entryMode, entryRules }: Props) {
+export function AtlasMap({ journal, selected, onPick, flightSelection = false, entryMode, entryRules, routeStops, routeFocus, onRouteStop }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibre | null>(null);
   const select = useRef(onPick);
@@ -446,13 +455,65 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
     current?.flyTo({ center: [selected.longitude, selected.latitude], zoom: targetZoom, duration: 850 });
   }, [selected, ready]);
 
+  useEffect(() => {
+    const current = map.current;
+    const source = current?.getSource<GeoJSONSource>("trip-route");
+    if (!ready || !current || !source || !routeStops?.length || !onRouteStop) return;
+
+    const bounds = new LngLatBounds();
+    let target: [number, number] | undefined;
+    const positions: [number, number][] = [];
+    const grouped = new Map<string, { position: [number, number]; stops: RouteStop[] }>();
+    let previousLongitude = routeStops[0].place.longitude;
+    for (const stop of routeStops) {
+      const { longitude, latitude } = stop.place;
+      const shift = Math.round((previousLongitude - longitude) / 360) * 360;
+      const position: [number, number] = [longitude + shift, latitude];
+      previousLongitude = position[0];
+      bounds.extend(position);
+      positions.push(position);
+      if (stop.place.id === routeFocus?.placeId) target = position;
+      const key = position.join(",");
+      const group = grouped.get(key) ?? { position, stops: [] };
+      group.stops.push(stop);
+      grouped.set(key, group);
+    }
+
+    if (positions.length > 1) {
+      source.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: positions } });
+    }
+    const markers = [...grouped.values()].map(({ position, stops }) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "trip-map-marker";
+      button.textContent = stops.map(({ index }) => index + 1).join("·");
+      button.title = stops.map(({ index, name }) => `${index + 1}. ${name}`).join("\n");
+      button.setAttribute("aria-label", button.title);
+      let next = 0;
+      button.onclick = (event) => {
+        event.stopPropagation();
+        onRouteStop(stops[next].index);
+        next = (next + 1) % stops.length;
+      };
+      return new Marker({ element: button }).setLngLat(position).addTo(current);
+    });
+    current.resize();
+    const duration = prefersReducedMotion() ? 0 : 650;
+    if (target) current.easeTo({ center: target, duration });
+    else current.fitBounds(bounds, { padding: 66, maxZoom: 8, duration });
+    return () => {
+      for (const marker of markers) marker.remove();
+      if (map.current === current) source.setData(EMPTY_POINTS);
+    };
+  }, [ready, routeStops, routeFocus, onRouteStop]);
+
   const modes = new Set(entryRules?.map(({ mode }) => mode));
   const keys = Object.entries(entryStyles)
     .filter(([name]) => name === "unknown" || modes.has(name as EntryMode))
     .map(([, item]) => item);
 
   return (
-    <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : guest ? "Карта мира" : "Карта посещений"}>
+    <section className="map-card" aria-label={entryMode ? "Карта условий въезда" : guest ? "Карта мира" : routeStops?.length ? "Карта маршрута" : "Карта посещений"}>
       <div className="map-viewport">
         <div ref={container} className="map-canvas" />
         <div className="projection" role="group" aria-label="Проекция карты">
@@ -475,6 +536,7 @@ export function AtlasMap({ journal, selected, onPick, flightSelection = false, e
         </div>
         {!guest && <ul className="map-key" aria-label="Условные обозначения" aria-hidden={entryMode}>
           <li><span className="swatch" style={{ backgroundColor: visitedLand }} />Посещено</li>
+          {!!routeStops && routeStops.length > 1 && <li><span className="trip-line-swatch" />Порядок остановок</li>}
         </ul>}
         <ul className="map-key" aria-label="Условные обозначения" aria-hidden={!entryMode}>
           {keys.map(({ label, color }) =>
