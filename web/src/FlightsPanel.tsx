@@ -1,6 +1,12 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, Plane, Search, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, placeCountryName, placeName, type Place } from "./api";
+import { SelectField } from "./SelectField";
+
+const adultOptions = Array.from({ length: 9 }, (_, index) => {
+  const count = String(index + 1);
+  return { value: count, label: count };
+});
 
 export interface FlightAirport {
   id: string;
@@ -279,27 +285,23 @@ export function FlightsPanel({ destination, origin, onOrigin, onBack, showError 
       </p>}
       {current && current.airports.length > 0 && <form className="flight-form" onSubmit={submit}>
         <AirportSearch value={origin} onChange={onOrigin} showError={showError} />
-        <label>Аэропорт назначения
-          <select value={chosenAirport?.id ?? ""} onChange={(event) => setArrival(event.target.value)}>
-            <option value="">{current.airports.length === 1 ? current.airports[0].code + " · " + current.airports[0].name :
-              (destination.kind === "country" ? "Основные аэропорты" : "Ближайшие аэропорты") + " · " +
-              current.airports.slice(0, current.search_airports).map(({ code }) => code).join(", ")}</option>
-            {current.airports.length > 1 && current.airports.map((airport) => <option value={airport.id} key={airport.id}>
-              {airport.code} · {airport.name}{airport.distance_km !== null ? " · " + airport.distance_km + " км" : ""}
-            </option>)}
-          </select>
-        </label>
+        <SelectField label="Аэропорт назначения" value={chosenAirport?.id ?? ""} onChange={setArrival}
+          searchable={current.airports.length > 8} disabled={current.airports.length === 1}
+          options={[{ value: "", label: current.airports.length === 1 ? current.airports[0].code + " · " + current.airports[0].name :
+            (destination.kind === "country" ? "Основные аэропорты" : "Ближайшие аэропорты") + " · " +
+            current.airports.slice(0, current.search_airports).map(({ code }) => code).join(", ") },
+          ...(current.airports.length > 1 ? current.airports.map(({ id, code, name, distance_km }) => ({
+            value: id, label: code + " · " + name + (distance_km === null ? "" : " · " + distance_km + " км"),
+          })) : [])]} />
         <div className="flight-dates">
           <label>Вылет<input type="date" value={departure} min={today} required
             onChange={(event) => setDeparture(event.target.value)} /></label>
           <label>Обратно <small>по желанию</small><input type="date" value={returnDate} min={departure || today}
             onChange={(event) => setReturnDate(event.target.value)} /></label>
         </div>
-        <label className="flight-passengers">Взрослых
-          <select value={adults} onChange={(event) => setAdults(Number(event.target.value))}>
-            {Array.from({ length: 9 }, (_, index) => index + 1).map((count) => <option key={count}>{count}</option>)}
-          </select>
-        </label>
+        <div className="flight-passengers">
+          <SelectField label="Взрослых" value={String(adults)} options={adultOptions} onChange={(value) => setAdults(Number(value))} />
+        </div>
         <button className="primary" type="submit" disabled={!origin || waiting}>
           <Plane size={17} />{current.provider_enabled ? "Найти цены" : "Подготовить поиск"}
         </button>

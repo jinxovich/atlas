@@ -22,8 +22,3 @@
 .trip-date svg { flex: none; }
 .trip-itinerary { overflow-wrap: anywhere; font-size: .92rem; }
 .trip-itinerary .assistant-days > li:first-child { margin-top: 0; }
-
-@media (max-width: 760px) {
-  .workspace.show-trips .map-card { display: none; }
-  .workspace.show-trips .side-panel { grid-row: 1; }
-}

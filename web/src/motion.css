@@ -20,7 +20,7 @@
 .view-switch[data-current="true"]::after { opacity: 1; }
 
 @media (prefers-reduced-motion: no-preference) {
-  :where(button, select, input, textarea, .search-box, .travel-link, .entry-sources a) {
+  :where(button, input, textarea, .search-box, .travel-link, .entry-sources a) {
     transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease,
       color var(--motion-quick) ease, box-shadow var(--motion-quick) ease, opacity var(--motion-quick) ease;
   }
@@ -29,6 +29,8 @@
     transition: transform var(--motion-enter) var(--ease-enter), width var(--motion-enter) var(--ease-enter),
       opacity var(--motion-quick) ease;
   }
+
+  .map-key { transition: opacity var(--motion-enter) ease; }
 
   :where(.primary, .secondary, .profile-button, .icon-button, .assistant-launch, .assistant-send, .map-navigation button) {
     transition-property: background-color, border-color, color, box-shadow, opacity, scale;
@@ -59,6 +61,11 @@
     .marked > svg, .visited-tick) {
     animation: fade-in var(--motion-quick) var(--ease-enter);
   }
+}
+
+@media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
+  .map-card { transition: height var(--motion-enter) var(--ease-enter); }
+  .workspace.show-trips .map-viewport { transition: visibility 0s var(--motion-enter); }
 }
 
 @keyframes content-enter {

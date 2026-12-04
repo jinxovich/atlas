@@ -1,7 +1,8 @@
 import { ArrowLeft, ArrowUpRight, ChevronRight, Plane, Search, X } from "lucide-react";
 import { placeCountryName, placeName, type Place } from "./api";
 import { entryColor, entryStyles, travelCentre, type DestinationRule, type EntryGuide, type PassportCountry } from "./entry";
-import { PassportOptions } from "./PassportOptions";
+import { passportOptions } from "./passportOptions";
+import { SelectField } from "./SelectField";
 
 interface Props {
   passport: string;
@@ -47,12 +48,8 @@ export function EntryPanel({
     <div className="panel-head entry-head">
       <h1>Условия въезда</h1>
       <p className="entry-scope">Туристическая поездка</p>
-      <label className="passport-select">Страна паспорта
-        <select value={passport} disabled={!passportCountries} onChange={(event) => onPassport(event.target.value)}>
-          <option value="">Из профиля</option>
-          <PassportOptions countries={passportCountries} value={passport} />
-        </select>
-      </label>
+      <SelectField label="Страна паспорта" value={passport} searchable disabled={!passportCountries}
+        options={passportOptions(passportCountries, passport, "Из профиля")} onChange={onPassport} />
       {passportError && <div>
         <p className="entry-scope" role="alert">{passportError}</p>
         <button type="button" className="light-button" onClick={onRetryPassports}>Загрузить страны</button>
@@ -78,11 +75,11 @@ export function EntryPanel({
           {rule.verified ? "Проверено" : "Данные от"} <time dateTime={rule.source_date}>{dateFormat.format(new Date(rule.source_date))}</time>
           {!rule.verified && " · сверь перед поездкой"}
         </p>
-        <ul className="entry-sources" aria-label="Источники условий въезда">
+        {rule.sources.length > 0 && <ul className="entry-sources" aria-label="Источники условий въезда">
           {rule.sources.map(({ label, url }) => <li key={url}>
             <a href={url} target="_blank" rel="noreferrer">{label}<ArrowUpRight size={15} /></a>
           </li>)}
-        </ul>
+        </ul>}
       </> : <>
         <div className="entry-status"><span className="swatch" style={{ backgroundColor: entryStyles.unknown.color }} />
           <strong>{entryStyles.unknown.label}</strong>
@@ -104,7 +101,7 @@ export function EntryPanel({
         {!hasQuery && !!guide?.rules.length && <span>{guide.rules.length}</span>}
       </h2>
       {!hasQuery && guide?.reference_on && <p className="entry-scope">
-        Сводка edem.cc от <time dateTime={guide.reference_on}>{dateFormat.format(new Date(guide.reference_on))}</time> отмечена как справочная.
+        Справочные данные от <time dateTime={guide.reference_on}>{dateFormat.format(new Date(guide.reference_on))}</time>
       </p>}
       {searchError && hasQuery && <p className="empty" role="alert">{searchError}</p>}
       {(searching && hasQuery) || (loadingGuide && !hasQuery) ? (
