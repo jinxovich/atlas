@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from .assistant_tools import Itinerary
 from .auth import CurrentAccount
 from .db import Db
-from .models import AssistantTurn, Trip
+from .models import AccountActivity, AssistantTurn, Trip
 
 router = APIRouter(prefix="/api/trips")
 TripStatus = Literal["planned", "completed"]
@@ -72,6 +72,18 @@ def list_trips(db: Db, account: CurrentAccount):
     )
 
 
+def commit_new_trip(db: Db, trip: Trip) -> None:
+    db.add(trip)
+    db.add(
+        AccountActivity(
+            account_id=trip.account_id,
+            action="trip_created",
+            occurred_at=trip.created_at,
+        )
+    )
+    db.commit()
+
+
 @router.post("", response_model=TripInfo, status_code=201)
 def add_trip(payload: NewTrip, db: Db, account: CurrentAccount):
     trip = Trip(
@@ -80,8 +92,7 @@ def add_trip(payload: NewTrip, db: Db, account: CurrentAccount):
         created_at=datetime.now(UTC),
         **payload.model_dump(),
     )
-    db.add(trip)
-    db.commit()
+    commit_new_trip(db, trip)
     return trip
 
 
@@ -104,9 +115,8 @@ def save_assistant_trip(turn_id: UUID, db: Db, account: CurrentAccount):
         status="planned",
         assistant_turn_id=source_id,
     )
-    db.add(trip)
     try:
-        db.commit()
+        commit_new_trip(db, trip)
     except IntegrityError:
         db.rollback()
         trip = db.scalar(query)

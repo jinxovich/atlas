@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, aliased
 
 from .auth import CurrentAccount, require_account
 from .db import Db
-from .models import Mark, Place, Visit
+from .models import AccountActivity, Mark, Place, Visit
 
 PlaceKind = Literal["country", "region", "city", "airport"]
 CountryPlaceKind = Literal["region", "city", "airport"]
@@ -293,13 +293,14 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
     )
 
 
-def insert_once(db: Session, model, values: dict, key: str) -> None:
+def insert_once(db: Session, model, values: dict, key: str) -> bool:
     insert = postgres_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
-    db.execute(
+    result = db.execute(
         insert(model)
         .values(**values)
         .on_conflict_do_nothing(index_elements=["account_id", key])
     )
+    return result.rowcount == 1
 
 
 @router.put("/journal/marks/{place_id}", status_code=204)
@@ -333,7 +334,8 @@ def add_visit(place_id: str, payload: NewVisit, db: Db, account: CurrentAccount)
     known_place(db, place_id)
     check_visit_period(payload.date, payload.end_date)
     visit_id = str(payload.id)
-    insert_once(
+    created_at = datetime.now(UTC)
+    inserted = insert_once(
         db,
         Visit,
         {
@@ -343,13 +345,19 @@ def add_visit(place_id: str, payload: NewVisit, db: Db, account: CurrentAccount)
             "date": payload.date,
             "end_date": payload.end_date,
             "note": payload.note,
-            "created_at": datetime.now(UTC),
+            "created_at": created_at,
         },
         "id",
     )
     visit = db.get(Visit, (account.id, visit_id))
     if visit is None or visit.place_id != place_id:
         raise HTTPException(409, "Эта запись уже связана с другим местом.")
+    if inserted:
+        db.add(
+            AccountActivity(
+                account_id=account.id, action="visit_added", occurred_at=created_at
+            )
+        )
     result = VisitInfo.model_validate(visit)
     db.commit()
     return result

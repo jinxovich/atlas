@@ -567,6 +567,10 @@ def test_account_migration_keeps_the_existing_owner_journal_and_session(
             assert client.get("/api/accounts").json() == [
                 {"username": "first-owner", "created_at": None, "last_login_at": None}
             ]
+            (activity,) = client.get("/api/accounts/activity").json()["events"]
+            assert activity["username"] == "first-owner"
+            assert activity["action"] == "visit_added"
+            assert datetime.fromisoformat(activity["occurred_at"]) == now
             (saved,) = client.get("/api/journal").json()["entries"]
             assert saved["marked"] and saved["place"]["id"] == "country:TUR"
             assert saved["visits"] == [
@@ -779,6 +783,56 @@ def test_owner_can_create_accounts_and_track_successful_logins(app):
         assert datetime.fromisoformat(
             updated["last_login_at"]
         ) >= datetime.fromisoformat(created["created_at"])
+
+
+def test_owner_can_page_through_visit_and_trip_activity(app):
+    endpoint = "/api/accounts/activity"
+    visit_id = str(uuid4())
+    visit_path = "/api/journal/places/city:NYC/visits"
+    with TestClient(app) as owner, TestClient(app) as traveler:
+        assert owner.get(endpoint).status_code == 401
+        assert log_in(traveler, "traveler", GUEST_PASSWORD).status_code == 200
+        assert traveler.get(endpoint).status_code == 403
+        assert log_in(owner).status_code == 200
+        assert owner.get(endpoint).json() == {"events": [], "next_before": None}
+
+        start = datetime.now(UTC)
+        visit = {"id": visit_id, "date": "2024"}
+        assert traveler.post(visit_path, json=visit).status_code == 201
+        assert traveler.post(visit_path, json=visit).status_code == 201
+        assert (
+            traveler.post(
+                "/api/journal/places/country:TUR/visits", json=visit
+            ).status_code
+            == 409
+        )
+        assert traveler.delete(f"/api/journal/visits/{visit_id}").status_code == 204
+        assert (
+            traveler.post(
+                "/api/trips", json={"title": "Личная поездка", "status": "planned"}
+            ).status_code
+            == 201
+        )
+
+        latest = owner.get(endpoint, params={"limit": 1}).json()
+        (trip_event,) = latest["events"]
+        assert latest["next_before"] == trip_event["id"]
+        assert trip_event["action"] == "trip_created"
+
+        earlier = owner.get(
+            endpoint, params={"limit": 1, "before": latest["next_before"]}
+        ).json()
+        (visit_event,) = earlier["events"]
+        assert earlier["next_before"] is None
+        assert visit_event["action"] == "visit_added"
+        for event in (visit_event, trip_event):
+            assert set(event) == {"id", "username", "action", "occurred_at"}
+            assert event["username"] == "traveler"
+            assert (
+                start
+                <= datetime.fromisoformat(event["occurred_at"])
+                <= datetime.now(UTC)
+            )
 
 
 def test_marks_sync_and_roll_up_without_counting_transit(app):
@@ -1699,3 +1753,8 @@ def test_trips_keep_saved_itineraries_and_status_per_account(app):
     )
     assert guest.get(trips).json() == [manual.json()]
     assert len(client.get(trips).json()) == 1
+    events = client.get("/api/accounts/activity").json()["events"]
+    assert [(event["username"], event["action"]) for event in events] == [
+        ("traveler", "trip_created"),
+        ("jinx", "trip_created"),
+    ]
