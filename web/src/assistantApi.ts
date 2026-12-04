@@ -43,6 +43,7 @@ export interface Turn {
   id: string;
   message: string;
   place: Place | null;
+  places?: Place[];
   reply: Reply;
 }
 
@@ -60,7 +61,7 @@ export interface Conversation {
 export interface OutgoingMessage {
   id: string;
   message: string;
-  place_id: string | null;
+  place_ids: string[];
   conversation_id: string | null;
 }
 
