@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Check, ExternalLink, LoaderCircle, Luggage, MapPin, MessageCircle, PanelLeft, Plus, Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, matchesPlace, placeCountryName, placeName, type Place } from "./api";
+import { api, placeCountryName, placeName, type Place } from "./api";
 import { chatHistoryPath, sendMessage, type ChatHistory, type Conversation, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
@@ -17,7 +17,6 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   username: string;
   selected: Place | null;
-  bookmarks: Place[];
   showError: (error: unknown, display: (message: string) => void) => void;
   onPlace: (id: string) => void;
   savedTurns: ReadonlySet<string>;
@@ -117,9 +116,8 @@ function UserMessage({ text, places }: { text: string; places: Place[] }) {
   </div>;
 }
 
-function ContextCitySearch({ places, bookmarks, onAdd, onClose, showError }: {
+function ContextCitySearch({ places, onAdd, onClose, showError }: {
   places: Place[];
-  bookmarks: Place[];
   onAdd: (place: Place) => void;
   onClose: () => void;
   showError: Props["showError"];
@@ -128,9 +126,6 @@ function ContextCitySearch({ places, bookmarks, onAdd, onClose, showError }: {
   const [results, setResults] = useState<Place[] | null>(null);
   const [error, setError] = useState("");
   const term = query.trim();
-  const saved = bookmarks.filter((place) =>
-    !places.some(({ id }) => id === place.id) && matchesPlace(place, term)).slice(0, 8);
-  const found = [...saved, ...(results ?? []).filter(({ id }) => !saved.some((place) => place.id === id))];
 
   useEffect(() => {
     if (!term) return;
@@ -168,11 +163,9 @@ function ContextCitySearch({ places, bookmarks, onAdd, onClose, showError }: {
     </label>
     {error && <p className="assistant-error" role="alert">{error}</p>}
     {term && !error && !results && <p className="assistant-meta" role="status">Ищу города…</p>}
-    {results?.length === 0 && !found.length && <p className="assistant-meta" role="status">Места не найдены.</p>}
-    {found.length > 0 && <>
-      {!term && <p className="assistant-meta">Хочу сюда</p>}
-      <ul aria-label={term ? "Найденные места" : "Сохранённые места"}>
-      {found.map((place) => {
+    {results?.length === 0 && <p className="assistant-meta" role="status">Города не найдены.</p>}
+    {results && results.length > 0 && <ul aria-label="Найденные города">
+      {results.map((place) => {
         const added = places.some(({ id }) => id === place.id);
         return <li key={place.id}>
           <button type="button" className="light-button" disabled={added} onClick={() => onAdd(place)}>
@@ -181,12 +174,11 @@ function ContextCitySearch({ places, bookmarks, onAdd, onClose, showError }: {
           </button>
         </li>;
       })}
-      </ul>
-    </>}
+    </ul>}
   </div>;
 }
 
-export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, bookmarks, showError, onPlace, savedTurns, onTripChange }: Props) {
+export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
   const storageKey = `trip-jinx:chat:${username}`;
   const [chats, setChats] = useState<Conversation[] | null>(null);
   const [chatId, setChatId] = useState<string | null>(() => storedChat(storageKey));
@@ -572,10 +564,10 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
               <button type="button" className="light-button assistant-context-add" ref={contextToggle}
                 aria-expanded={contextSearchOpen} disabled={!canCompose}
                 onClick={() => setContextSearchOpen((value) => !value)}>
-                <Plus size={16} /> {bookmarks.length ? "Добавить место" : "Добавить город"}
+                <Plus size={16} /> Добавить город
               </button>}
           </div>
-          {contextSearchOpen && canCompose && !contextFull && <ContextCitySearch places={places} bookmarks={bookmarks} showError={showError}
+          {contextSearchOpen && canCompose && !contextFull && <ContextCitySearch places={places} showError={showError}
             onClose={closeContextSearch} onAdd={(place) => {
               updateContext([...places, place]);
               closeContextSearch();
