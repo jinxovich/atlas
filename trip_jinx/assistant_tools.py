@@ -90,9 +90,6 @@ class TripStop(BaseModel):
     detail: Annotated[str, Field(min_length=1, max_length=360)]
     place_id: PlaceId | None
     photo_title: Name | None = None
-    address: Name | None = Field(
-        default=None, exclude_if=lambda address: address is None
-    )
     transfers: Annotated[list[TransportLeg], Field(max_length=5)] = Field(
         default_factory=list, exclude_if=lambda transfers: not transfers
     )
@@ -160,8 +157,6 @@ TOOLS = {
             "подтверждает данный участок. schedule_on_date=true только если источник "
             "показывает расписание на departure_on. "
             "Для кнопки на карте передавай place_id из каталога или выбранного места. "
-            "В address передавай адрес, если он указан пользователем или подтверждён "
-            "источником. Иначе передавай null. "
             "Если у остановки нет известного ID, передавай null. Для реального места "
             "передавай точный заголовок его статьи Википедии на русском или английском "
             "в photo_title. Уточняй заголовки одноимённых мест. Для общих действий "
