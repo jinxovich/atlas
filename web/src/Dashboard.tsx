@@ -8,7 +8,7 @@ import { AdminPanel } from "./AdminPanel";
 import { AtlasMap } from "./AtlasMap";
 import { AtlasHeader, Notice, type AtlasView } from "./AtlasChrome";
 import { AssistantPanel } from "./AssistantPanel";
-import { api, emptyJournal, placeCountryName, placeName, RequestError, type Journal, type Kind, type Place, type VisitDetails } from "./api";
+import { api, emptyJournal, placeCountryName, placeName, RequestError, visitPeriodLabel, type Journal, type Kind, type Place, type VisitDetails } from "./api";
 import { CountryPanel, type CountryBrowse } from "./CountryPanel";
 import { EntryPanel } from "./EntryPanel";
 import type { EntryGuide, PassportCountry } from "./entry";
@@ -24,16 +24,6 @@ const allKinds = Object.keys(kinds) as Kind[];
 
 function placeSubtitle(place: Place) {
   return [kinds[place.kind].singular, placeCountryName(place), place.code].filter(Boolean).join(" · ");
-}
-
-function dateText(date: string | null) {
-  if (!date) return "Без даты";
-  if (date.length === 4) return date;
-  const options: Intl.DateTimeFormatOptions = {
-    year: "numeric", month: "long", timeZone: "UTC",
-    ...(date.length === 10 ? { day: "numeric" } : {}),
-  };
-  return new Intl.DateTimeFormat("ru", options).format(new Date(date.length === 7 ? date + "-01" : date));
 }
 
 export default function Dashboard({ username, canManageAccounts, onExpired }: {
@@ -323,8 +313,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     {!!entry?.visits.length ? (
       <ul className="visit-list">
         {entry.visits.map((visit) => {
-          const start = dateText(visit.date);
-          const dates = visit.end_date && visit.date !== visit.end_date ? start + " — " + dateText(visit.end_date) : start;
+          const dates = visitPeriodLabel(visit);
           return <li key={visit.id}>
             <CalendarDays size={16} />
             <span className="visit-summary">{dates}{visit.note && <small>{visit.note}</small>}</span>

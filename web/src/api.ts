@@ -73,10 +73,25 @@ export async function api<T>(path: string, request: RequestInit = {}): Promise<T
   return response.json() as Promise<T>;
 }
 
-export function placeName(place: Place) {
+export function placeName(place: Pick<Place, "name" | "name_local">) {
   return place.name_local ?? place.name;
 }
 
 export function placeCountryName(place: Place) {
   return place.kind === "city" || place.kind === "region" ? place.country_name : null;
+}
+
+function visitDateLabel(date: string) {
+  if (date.length === 4) return date;
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric", month: "long", timeZone: "UTC",
+    ...(date.length === 10 ? { day: "numeric" } : {}),
+  };
+  return new Intl.DateTimeFormat("ru", options).format(new Date(date.length === 7 ? date + "-01" : date));
+}
+
+export function visitPeriodLabel({ date, end_date }: Pick<VisitDetails, "date" | "end_date">) {
+  if (!date) return "Без даты";
+  const start = visitDateLabel(date);
+  return end_date && date !== end_date ? start + " — " + visitDateLabel(end_date) : start;
 }

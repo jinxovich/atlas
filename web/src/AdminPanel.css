@@ -63,3 +63,5 @@
 .accounts-usage-table { min-width: 650px; }
 .accounts-usage-table th:nth-child(n + 4),
 .accounts-usage-table td:nth-child(n + 4) { text-align: right; }
+.admin-marks-table th, .admin-marks-table td { vertical-align: top; }
+.admin-marks-table td > div + div { margin-top: 4px; }

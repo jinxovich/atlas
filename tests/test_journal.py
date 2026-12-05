@@ -855,6 +855,68 @@ def test_admin_overview_uses_db_role_and_reports_usage(app):
         assert admin.get("/api/auth/session").json()["can_manage_accounts"] is False
 
 
+def test_admin_can_read_only_the_selected_accounts_explicit_marks_and_visit_periods(
+    app,
+):
+    endpoint = "/api/admin/marks"
+    params = {"username": "traveler"}
+    city = "city:NYC"
+    airport = "airport:IST"
+    own_place = "country:TUR"
+    dated_id, undated_id = str(uuid4()), str(uuid4())
+
+    with TestClient(app) as admin, TestClient(app) as traveler:
+        assert admin.get(endpoint, params=params).status_code == 401
+        assert log_in(traveler, "traveler", GUEST_PASSWORD).status_code == 200
+        assert traveler.get(endpoint, params=params).status_code == 403
+        assert log_in(admin).status_code == 200
+
+        assert admin.get(endpoint, params=params).json() == []
+        assert admin.get(endpoint, params={"username": "missing"}).status_code == 404
+        assert admin.put(f"/api/journal/marks/{own_place}").status_code == 204
+        assert traveler.put(f"/api/journal/marks/{airport}").status_code == 204
+        visit_path = f"/api/journal/places/{city}/visits"
+        dated = {"id": dated_id, "date": "2024-05-01", "end_date": "2024-05-03"}
+        assert (
+            traveler.post(
+                visit_path, json={**dated, "note": "Private visit note"}
+            ).status_code
+            == 201
+        )
+        assert traveler.post(visit_path, json={"id": undated_id}).status_code == 201
+
+        response = admin.get(endpoint, params=params)
+        assert response.status_code == 200
+        assert response.headers["Cache-Control"] == "no-store"
+        marks = {entry["place"]["id"]: entry for entry in response.json()}
+        assert set(marks) == {airport, city}
+        assert marks[airport] == {
+            "place": {
+                "id": airport,
+                "name": "Стамбул",
+                "name_local": None,
+                "kind": "airport",
+                "code": "IST",
+            },
+            "marked": True,
+            "visits": [],
+        }
+        assert marks[city]["marked"] is False
+        assert marks[city]["visits"] == [
+            dated,
+            {"id": undated_id, "date": None, "end_date": None},
+        ]
+        assert admin.delete(endpoint, params=params).status_code == 405
+        assert admin.get("/api/journal").json()["visited_ids"] == [own_place]
+
+        with Session(app.state.engine) as db:
+            db.execute(
+                sa.update(Account).where(Account.is_admin).values(is_admin=False)
+            )
+            db.commit()
+        assert admin.get(endpoint, params=params).status_code == 403
+
+
 def test_owner_can_create_accounts_and_track_successful_logins(app):
     endpoint = "/api/accounts"
     credentials = {"username": "new-traveler", "password": GUEST_PASSWORD}
