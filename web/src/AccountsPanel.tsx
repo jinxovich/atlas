@@ -1,5 +1,6 @@
 import { Copy, RefreshCw, UserPlus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { AccountMarksPanel } from "./AccountMarksPanel";
 import { api, RequestError } from "./api";
 
 export interface AccountUsage {
@@ -172,7 +173,9 @@ export function AccountsPanel({ username, usage, onAccountCreated, showError }: 
 
   const loading = accounts === null && !loadError;
 
-  return <><section className="profile-card accounts-card" aria-labelledby="accounts-title">
+  return <>
+  {accounts && <AccountMarksPanel usernames={accounts.map((account) => account.username)} showError={showError} />}
+  <section className="profile-card accounts-card" aria-labelledby="accounts-title">
     <div className="accounts-heading">
       <h2 id="accounts-title">Пользователи{accounts && ` · ${accounts.length}`}</h2>
       <button type="button" className="light-button" disabled={loading || creating} onClick={reload}>

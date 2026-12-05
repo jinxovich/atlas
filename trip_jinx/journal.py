@@ -248,11 +248,10 @@ def country_places(
     )
 
 
-@router.get("/journal")
-def journal(db: Db, account: CurrentAccount) -> Journal:
+def journal_entries(db: Session, account_id: int) -> dict[str, JournalEntry]:
     entries: dict[str, JournalEntry] = {}
     for place in db.scalars(
-        select(Place).join(Mark).where(Mark.account_id == account.id)
+        select(Place).join(Mark).where(Mark.account_id == account_id)
     ):
         entries[place.id] = JournalEntry(
             place=JournalPlace.model_validate(place), marked=True
@@ -260,14 +259,19 @@ def journal(db: Db, account: CurrentAccount) -> Journal:
     visits = db.execute(
         select(Visit, Place)
         .join(Place, Visit.place_id == Place.id)
-        .where(Visit.account_id == account.id)
+        .where(Visit.account_id == account_id)
         .order_by(Visit.date.desc().nulls_last(), Visit.created_at.desc(), Visit.id)
     )
     for visit, place in visits:
         if place.id not in entries:
             entries[place.id] = JournalEntry(place=JournalPlace.model_validate(place))
         entries[place.id].visits.append(VisitInfo.model_validate(visit))
+    return entries
 
+
+@router.get("/journal")
+def journal(db: Db, account: CurrentAccount) -> Journal:
+    entries = journal_entries(db, account.id)
     visited: dict[str, set[str]] = {kind: set() for kind in KINDS}
     for entry in entries.values():
         place = entry.place

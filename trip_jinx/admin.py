@@ -1,14 +1,15 @@
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel, ValidationError
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import func, select
 
 from .accounts import AccountTimestamp
 from .assistant_metrics import ReplyMetrics
 from .auth import AdminOnly
 from .db import Db
+from .journal import PlaceKind, journal_entries
 from .models import (
     Account,
     AssistantConversation,
@@ -32,6 +33,32 @@ class AccountUsage(BaseModel):
     trips: int
     assistant_replies: int
     active_sessions: int
+
+
+class MarkedPlace(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    kind: PlaceKind
+    name: str
+    name_local: str | None
+    code: str | None
+
+
+class VisitPeriod(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    date: str | None
+    end_date: str | None
+
+
+class AccountMark(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    place: MarkedPlace
+    marked: bool
+    visits: list[VisitPeriod]
 
 
 class AssistantUsage(BaseModel):
@@ -101,6 +128,21 @@ def assistant_usage(db: Db, since: datetime) -> AssistantUsage:
     if usage.timed_replies:
         usage.average_ms = round(elapsed_ms / usage.timed_replies)
     return usage
+
+
+@router.get("/marks", response_model=list[AccountMark])
+def account_marks(
+    db: Db,
+    _admin: AdminOnly,
+    username: Annotated[str, Query(min_length=1, max_length=80)],
+):
+    account_id = db.scalar(select(Account.id).where(Account.username == username))
+    if account_id is None:
+        raise HTTPException(404, "Аккаунт не найден.")
+    return sorted(
+        journal_entries(db, account_id).values(),
+        key=lambda entry: (entry.place.name_local or entry.place.name, entry.place.id),
+    )
 
 
 @router.get("/overview", response_model=Overview)
