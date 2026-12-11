@@ -45,6 +45,28 @@ export interface Itinerary {
   }[];
 }
 
+export interface RouteLeg extends TransportLeg {
+  departure_at: string | null;
+  arrival_at: string | null;
+  departure_airport: string | null;
+  arrival_airport: string | null;
+  cached_minutes: number | null;
+  cached_transfers: number | null;
+}
+
+export interface RouteOption {
+  title: string;
+  directions: {
+    legs: RouteLeg[];
+    timing: {
+      minutes: number | null;
+      overnight_connection: boolean | null;
+      airport_change: boolean | null;
+      needs_check: boolean;
+    };
+  }[];
+}
+
 export interface ReplyMetrics {
   elapsed_ms: number;
   tokens: { input_tokens: number; output_tokens: number; total_tokens: number } | null;
@@ -57,6 +79,7 @@ export interface Reply {
   citations: Citation[];
   flights: FlightCard[];
   itinerary: Itinerary | null;
+  route_options?: RouteOption[];
   metrics?: ReplyMetrics | null;
 }
 

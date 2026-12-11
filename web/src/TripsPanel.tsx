@@ -1,8 +1,9 @@
 import { ArrowLeft, CalendarDays, Check, ChevronRight, Luggage, MessageCircle, Pencil, Plus, Undo2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
-import type { Itinerary } from "./assistantApi";
+import type { Itinerary, RouteOption } from "./assistantApi";
 import { ItineraryDays } from "./ItineraryDays";
+import { RouteDetails } from "./RouteDetails";
 import { useContentEntrance } from "./motion";
 import type { Trip, TripDetails, TripStatus } from "./trip";
 import "./TripsPanel.css";
@@ -30,19 +31,20 @@ function SavedItinerary({ trip, onPlace, showError }: {
   onPlace: Props["onPlace"];
   showError: Props["showError"];
 }) {
-  const [itinerary, setItinerary] = useState<Itinerary | null>(null);
+  const [itinerary, setItinerary] = useState<Itinerary | RouteOption | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    api<Itinerary>(`/trips/${trip.id}/itinerary`, { signal: controller.signal }).then((result) => {
+    const endpoint = trip.route_option ? "route" : "itinerary";
+    api<Itinerary | RouteOption>(`/trips/${trip.id}/${endpoint}`, { signal: controller.signal }).then((result) => {
       if (!controller.signal.aborted) setItinerary(result);
     }).catch((failure) => {
       if (!controller.signal.aborted) showError(failure, setError);
     });
     return () => controller.abort();
-  }, [retry, showError, trip.id]);
+  }, [retry, showError, trip.id, trip.route_option]);
 
   if (error) return <div>
     <p className="notice" role="alert">{error}</p>
@@ -50,7 +52,8 @@ function SavedItinerary({ trip, onPlace, showError }: {
   </div>;
   if (!itinerary) return <p className="empty" role="status">Загружаю маршрут…</p>;
   return <section className="trip-itinerary" aria-label="Маршрут по дням">
-    <ItineraryDays itinerary={itinerary} turnId={trip.assistant_turn_id!} onPlace={onPlace} />
+    {"directions" in itinerary ? <RouteDetails option={itinerary} expanded />
+      : <ItineraryDays itinerary={itinerary} turnId={trip.assistant_turn_id!} onPlace={onPlace} />}
   </section>;
 }
 

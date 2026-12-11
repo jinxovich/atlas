@@ -31,6 +31,7 @@ from .assistant_tools import (
     AssistantTools,
     FlightCard,
     Itinerary,
+    RouteOption,
     WebSearch,
 )
 from .auth import CurrentAccount
@@ -102,6 +103,12 @@ comparison указывает позиции в results.offers начиная с
 даты — расписание на эту дату. Ищи также по местным названиям городов.
 Если есть только общая информация, предложи участок как требующий проверки.
 В черновике без даты не выдумывай время отправления, стоимость или наличие мест.
+Если просят сравнить способы добраться, вызови show_route_options. Сравни варианты
+на одинаковые даты между теми же городами, включая прямой рейс, рейс с пересадкой
+или смешанный маршрут, когда это уместно. Проверь расписание у перевозчиков и
+передай местные времена со смещением. Для найденных билетов ссылайся на результат
+find_flights через flight_offer. Укажи, какие участки требуют проверки. Не повторяй
+карточки в тексте и не заявляй точное время ожидания внутри билета без данных.
 Для наземного пересечения границы проверь конкретный пункт пропуска, направление,
 сезонность и разрешённые способы проезда. Наличие дороги на карте не подтверждает
 проезд на личном или арендованном авто. Если авто не подтверждено, отдельно проверь
@@ -139,6 +146,7 @@ class Reply(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     flights: list[FlightCard] = Field(default_factory=list)
     itinerary: Itinerary | None = None
+    route_options: list[RouteOption] = Field(default_factory=list)
     metrics: ReplyMetrics | None = None
 
 
@@ -313,6 +321,11 @@ def model_input(
         reply = turn.reply.text
         if turn.reply.itinerary:
             reply += "\nПоказанный маршрут:\n" + turn.reply.itinerary.model_dump_json()
+        if turn.reply.route_options:
+            reply += "\nВарианты маршрута:\n" + json.dumps(
+                [option.model_dump(mode="json") for option in turn.reply.route_options],
+                ensure_ascii=False,
+            )
         if turn.reply.flights:
             reply += "\nПоказанные перелёты:\n" + json.dumps(
                 [card.model_dump(mode="json") for card in turn.reply.flights],
@@ -381,6 +394,7 @@ TOOL_STATUS = {
     "find_flights": "Проверяю перелёты в Aviasales…",
     "find_places": "Ищу места в атласе…",
     "show_itinerary": "Собираю маршрут…",
+    "show_route_options": "Сравниваю варианты дороги…",
     "search_web": "Проверяю источники…",
     "read_page": "Открываю страницу в Chromium…",
 }
@@ -423,7 +437,9 @@ async def complete_reply(
     metrics: AnswerMetrics,
     transport_sources: set[str],
 ) -> str:
-    if not text.strip() and not (tools.itinerary or tools.flights):
+    if not text.strip() and not (
+        tools.itinerary or tools.flights or tools.route_options
+    ):
         raise IncompleteReply
     if tools.itinerary:
         for day in tools.itinerary.days:
@@ -434,12 +450,31 @@ async def complete_reply(
                     leg.schedule_on_date = bool(
                         leg.schedule_on_date and leg.source_url and leg.departure_on
                     )
+    for option in tools.route_options:
+        for direction in option.directions:
+            for leg in direction.legs:
+                if leg.flight_offer:
+                    continue
+                if leg.source_url not in transport_sources:
+                    leg.source_url = None
+                leg.schedule_on_date = bool(
+                    leg.schedule_on_date and leg.source_url and leg.departure_on
+                )
+                if (
+                    not leg.schedule_on_date
+                    or not leg.departure_at
+                    or (leg.departure_at.date() != leg.departure_on)
+                ):
+                    leg.departure_at = leg.arrival_at = None
+                if not leg.source_url:
+                    leg.departure_airport = leg.arrival_airport = None
     turn = await finish(
         Reply(
             text=text,
             citations=citations,
             flights=tools.flights,
             itinerary=tools.itinerary,
+            route_options=tools.route_options,
             metrics=metrics.snapshot(),
         )
     )

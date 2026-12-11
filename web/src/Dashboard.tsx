@@ -17,7 +17,7 @@ import { scrollBehavior, useContentEntrance } from "./motion";
 import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
-import type { Trip } from "./trip";
+import { savedRouteKey, type Trip } from "./trip";
 import { visitDraft, VisitEditor, type DraftVisit } from "./VisitEditor";
 
 const allKinds = Object.keys(kinds) as Kind[];
@@ -296,7 +296,8 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const list = view === "journal"
     ? journal.entries.filter(({ place }) => kind === "all" || place.kind === kind).map(({ place }) => place)
     : places;
-  const savedTurns = new Set((trips ?? []).flatMap(({ assistant_turn_id: id }) => id ? [id] : []));
+  const savedRoutes = new Set((trips ?? []).flatMap(({ assistant_turn_id: id, route_option: option }) =>
+    id ? [savedRouteKey(id, option)] : []));
   const assistantLauncher = view === "places";
   const countryOpen = !showFlights && selected?.kind === "country" && (view === "places" || view === "journal");
   const parentCountryId = selected?.country_id;
@@ -452,7 +453,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
       </div>}
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={username}
-        selected={selected} showError={showError} onPlace={showPlaceOnMap} savedTurns={savedTurns} onTripChange={tripChanged} />
+        selected={selected} showError={showError} onPlace={showPlaceOnMap} savedRoutes={savedRoutes} onTripChange={tripChanged} />
     </main>
   );
 }

@@ -2,12 +2,12 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from .assistant_tools import Itinerary
+from .assistant_tools import Itinerary, RouteOption
 from .auth import CurrentAccount
 from .db import Db
 from .models import AccountActivity, AssistantTurn, Trip
@@ -39,6 +39,7 @@ class TripInfo(NewTrip):
 
     id: str
     assistant_turn_id: str | None
+    route_option: int
 
 
 class TripChanges(BaseModel):
@@ -59,6 +60,14 @@ def saved_itinerary(db: Db, account_id: int, turn_id: str) -> Itinerary:
     if itinerary is None:
         raise HTTPException(404, "Маршрут не найден.")
     return Itinerary.model_validate(itinerary)
+
+
+def saved_route(db: Db, account_id: int, turn_id: str, option: int) -> RouteOption:
+    turn = db.get(AssistantTurn, (account_id, turn_id))
+    options = turn.reply.get("route_options", []) if turn else []
+    if not 1 <= option <= len(options):
+        raise HTTPException(404, "Вариант маршрута не найден.")
+    return RouteOption.model_validate(options[option - 1])
 
 
 @router.get("", response_model=list[TripInfo])
@@ -97,23 +106,44 @@ def add_trip(payload: NewTrip, db: Db, account: CurrentAccount):
 
 
 @router.put("/from-assistant/{turn_id}", response_model=TripInfo)
-def save_assistant_trip(turn_id: UUID, db: Db, account: CurrentAccount):
+def save_assistant_trip(
+    turn_id: UUID,
+    db: Db,
+    account: CurrentAccount,
+    option: Annotated[int, Query(ge=0, le=3)] = 0,
+):
     account_id = account.id
     source_id = str(turn_id)
     query = select(Trip).where(
-        Trip.account_id == account_id, Trip.assistant_turn_id == source_id
+        Trip.account_id == account_id,
+        Trip.assistant_turn_id == source_id,
+        Trip.route_option == option,
     )
     trip = db.scalar(query)
     if trip is not None:
         return trip
-    itinerary = saved_itinerary(db, account_id, source_id)
+    if option:
+        route = saved_route(db, account_id, source_id, option)
+        first_leg = route.directions[0].legs[0]
+        last_leg = route.directions[-1].legs[-1]
+        start_on = first_leg.departure_on
+        end_on = last_leg.arrival_at.date() if last_leg.arrival_at else None
+        if start_on and end_on and end_on < start_on:
+            end_on = None
+        title = route.title
+    else:
+        start_on = end_on = None
+        title = saved_itinerary(db, account_id, source_id).title
     trip = Trip(
         account_id=account_id,
         id=str(uuid4()),
         created_at=datetime.now(UTC),
-        title=itinerary.title,
+        title=title,
+        start_on=start_on,
+        end_on=end_on,
         status="planned",
         assistant_turn_id=source_id,
+        route_option=option,
     )
     try:
         commit_new_trip(db, trip)
@@ -130,7 +160,19 @@ def trip_itinerary(trip_id: UUID, db: Db, account: CurrentAccount):
     trip = owned_trip(db, account.id, trip_id)
     if trip.assistant_turn_id is None:
         raise HTTPException(404, "Маршрут не найден.")
+    if trip.route_option:
+        return saved_route(
+            db, account.id, trip.assistant_turn_id, trip.route_option
+        ).itinerary()
     return saved_itinerary(db, account.id, trip.assistant_turn_id)
+
+
+@router.get("/{trip_id}/route", response_model=RouteOption)
+def trip_route(trip_id: UUID, db: Db, account: CurrentAccount):
+    trip = owned_trip(db, account.id, trip_id)
+    if not trip.assistant_turn_id or not trip.route_option:
+        raise HTTPException(404, "Вариант маршрута не найден.")
+    return saved_route(db, account.id, trip.assistant_turn_id, trip.route_option)
 
 
 @router.patch("/{trip_id}", response_model=TripInfo)
