@@ -1,5 +1,5 @@
 from datetime import date, timedelta
-from math import asin, cos, radians, sin, sqrt
+from math import asin, cos, inf, radians, sin, sqrt
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +22,8 @@ router = APIRouter(prefix="/api/flights", dependencies=[Depends(require_account)
 AIRPORTS_PER_SEARCH = 5
 CITY_AIRPORT_DISTANCE_KM = 180
 PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
+FlightPriority = Literal["balanced", "price", "duration", "transfers"]
+BALANCED_PRICE_RATIO = 1.2
 
 
 class FlightAirport(BaseModel):
@@ -61,6 +63,94 @@ class FlightResults(BaseModel):
     currency: str = FLIGHT_CURRENCY
     partial: bool = False
     alternatives: list[FlightLink]
+
+
+class FlightComparison(BaseModel):
+    recommended: int | None
+    cheapest: int | None
+    fastest: int | None
+
+
+def total_for_trip(
+    offer: FlightListing, outward: int | None, inward: int | None
+) -> float:
+    if outward is None or (offer.return_at and inward is None):
+        return inf
+    return outward + ((inward or 0) if offer.return_at else 0)
+
+
+def compare_offers(
+    offers: list[FlightListing],
+    priority: FlightPriority,
+    max_price: float | None,
+    max_transfers: int | None,
+) -> tuple[list[FlightListing], FlightComparison]:
+    prices = [offer.price for offer in offers]
+    durations = [
+        total_for_trip(offer, offer.duration_to or None, offer.duration_back or None)
+        for offer in offers
+    ]
+    transfers = [
+        total_for_trip(offer, offer.transfers, offer.return_transfers)
+        for offer in offers
+    ]
+    eligible = [
+        index
+        for index, offer in enumerate(offers)
+        if (max_price is None or offer.price <= max_price)
+        and (
+            max_transfers is None
+            or (
+                offer.transfers is not None
+                and offer.transfers <= max_transfers
+                and (
+                    not offer.return_at
+                    or (
+                        offer.return_transfers is not None
+                        and offer.return_transfers <= max_transfers
+                    )
+                )
+            )
+        )
+    ]
+    cheapest = min(eligible, key=lambda i: (prices[i], durations[i]), default=None)
+    fastest = min(
+        (i for i in eligible if durations[i] < inf),
+        key=lambda i: (durations[i], prices[i], transfers[i]),
+        default=None,
+    )
+    recommended = cheapest
+    if priority == "duration":
+        recommended = fastest
+    elif priority == "transfers":
+        recommended = min(
+            (i for i in eligible if transfers[i] < inf),
+            key=lambda i: (transfers[i], durations[i], prices[i]),
+            default=None,
+        )
+    elif priority == "balanced" and cheapest is not None:
+        recommended = min(
+            (
+                i
+                for i in eligible
+                if prices[i] <= prices[cheapest] * BALANCED_PRICE_RATIO
+            ),
+            key=lambda i: (transfers[i], durations[i], prices[i]),
+        )
+
+    ordered = list(
+        dict.fromkeys(
+            i
+            for i in (recommended, cheapest, fastest, *eligible, *range(len(offers)))
+            if i is not None
+        )
+    )[:6]
+    positions = {source: displayed for displayed, source in enumerate(ordered)}
+    return [offers[i] for i in ordered], FlightComparison(
+        recommended=positions[recommended] if recommended is not None else None,
+        cheapest=positions[cheapest] if cheapest is not None else None,
+        fastest=positions[fastest] if fastest is not None else None,
+    )
 
 
 def scheduled_airports():
@@ -226,14 +316,16 @@ def search_prices(query: FlightQuery, db: Db, request: Request):
     return find_prices(query, db, request.app.state.settings.travelpayouts_api_token)
 
 
-def find_prices(query: FlightQuery, db: Session, token: str) -> FlightResults:
+def find_prices(
+    query: FlightQuery, db: Session, token: str, *, compare: bool = False
+) -> FlightResults:
     origin, codes = resolve_route(db, query)
     links = search_links(origin, codes, query)
     if not token:
         return FlightResults(status="unconfigured", alternatives=links)
     try:
         offers, partial = aviasales_search(
-            token, origin, codes, query.departure, query.return_on
+            token, origin, codes, query.departure, query.return_on, compare=compare
         )
     except FlightSearchUnavailable:
         return FlightResults(status="unavailable", alternatives=links)

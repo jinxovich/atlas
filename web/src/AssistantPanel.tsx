@@ -97,7 +97,7 @@ function Answer({ turnId, reply, onPlace, saved, showError, onTripChange }: {
         {flight.return_on ? " — " + dateLabel(flight.return_on) : ""}
         {" · " + flight.adults + " взр."}
       </p>
-      <FlightResultsPanel result={flight.results} origin={flight.origin} />
+      <FlightResultsPanel result={flight.results} origin={flight.origin} comparison={flight.comparison} />
     </section>)}
     {reply.itinerary && <section className="assistant-artifact">
       <h3>{reply.itinerary.title}</h3>

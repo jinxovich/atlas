@@ -44,6 +44,12 @@ export interface FlightResults {
   alternatives: { airport: string; url: string }[];
 }
 
+export interface FlightComparison {
+  recommended: number | null;
+  cheapest: number | null;
+  fastest: number | null;
+}
+
 interface CompletedSearch {
   key: string;
   result: FlightResults;
@@ -143,13 +149,14 @@ function transfers(stops: number | null) {
   return stops ? stops + " " + stopWord[plurals.select(stops) as keyof typeof stopWord] : "Прямой";
 }
 
-function OfferCard({ offer, price }: { offer: FlightOffer; price: string }) {
+function OfferCard({ offer, price, labels }: { offer: FlightOffer; price: string; labels: string[] }) {
   const directions = [{ label: "Туда", date: offer.departure_at, minutes: offer.duration_to, stops: offer.transfers }];
   if (offer.return_at) {
     directions.push({ label: "Обратно", date: offer.return_at, minutes: offer.duration_back, stops: offer.return_transfers });
   }
   const flight = [offer.airline, offer.flight_number].filter(Boolean).join(" ");
   return <article className="flight-offer">
+    {labels.length > 0 && <strong className="field-label flight-offer-label">{labels.join(" · ")}</strong>}
     <div className="flight-offer-heading">
       <strong>{offer.origin}<ArrowRight size={14} aria-hidden="true" />{offer.destination}</strong>
       <strong>{price}</strong>
@@ -168,7 +175,11 @@ function OfferCard({ offer, price }: { offer: FlightOffer; price: string }) {
   </article>;
 }
 
-export function FlightResultsPanel({ result, origin }: { result: FlightResults; origin?: string }) {
+export function FlightResultsPanel({ result, origin, comparison }: {
+  result: FlightResults;
+  origin?: string;
+  comparison?: FlightComparison | null;
+}) {
   const pricedAirports = new Set(result.offers.filter((offer) => offer.search_url).map(({ destination }) => destination));
   const extraLinks = result.alternatives.filter(({ airport }) => !pricedAirports.has(airport));
   const prices = new Intl.NumberFormat("ru", {
@@ -182,14 +193,22 @@ export function FlightResultsPanel({ result, origin }: { result: FlightResults; 
         <span>Aviasales</span>
       </div>
       <p className="empty">Цены за один билет из поисков за последние 48 часов.</p>
-      {result.offers.map((offer, index) => <OfferCard key={index} offer={offer} price={prices.format(offer.price)} />)}
+      {comparison?.recommended === null && <p className="empty">По найденным данным нет рекомендации под твои условия.</p>}
+      {result.offers.map((offer, index) => {
+        const labels = [
+          comparison?.recommended === index ? "Рекомендация" : "",
+          result.offers.length > 1 && comparison?.cheapest === index ? "Самый дешёвый" : "",
+          result.offers.length > 1 && comparison?.fastest === index ? "Самый быстрый" : "",
+        ].filter(Boolean);
+        return <OfferCard key={index} offer={offer} price={prices.format(offer.price)} labels={labels} />;
+      })}
     </> : <p className="empty" role="status">
       {result.status === "empty" ? "Свежих цен на эти даты пока нет." :
         result.status === "unavailable" ? "Не удалось получить цены Aviasales." :
         result.alternatives.length ? "Маршрут готов. Варианты можно посмотреть в Aviasales." :
           "Для ссылки поиска Aviasales укажи даты в пределах ближайшего года."}
     </p>}
-    {result.partial && <p className="empty" role="status">Для части аэропортов цены временно недоступны.</p>}
+    {result.partial && <p className="empty" role="status">Часть вариантов Aviasales не удалось проверить.</p>}
     {extraLinks.length > 0 && <div className="flight-alternatives">
       <span className="field-label">Посмотреть в Aviasales</span>
       {extraLinks.map(({ airport, url }) => <a href={url} key={airport} target="_blank" rel="noreferrer">

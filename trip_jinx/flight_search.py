@@ -40,6 +40,8 @@ def prices_for_dates(
     destination: str,
     departure: date,
     return_on: date | None,
+    *,
+    direct: bool = False,
 ) -> list[FlightOffer]:
     parameters = {
         "origin": origin,
@@ -54,6 +56,8 @@ def prices_for_dates(
     }
     if return_on:
         parameters["return_at"] = return_on.isoformat()
+    if direct:
+        parameters["direct"] = "true"
 
     try:
         with urlopen(
@@ -104,18 +108,30 @@ def aviasales_search(
     destinations: list[str],
     departure: date,
     return_on: date | None,
+    *,
+    compare: bool = False,
 ) -> tuple[list[FlightOffer], bool]:
-    def lookup(destination: str) -> list[FlightOffer] | None:
+    def lookup(search: tuple[str, bool]) -> list[FlightOffer] | None:
+        destination, direct = search
         try:
-            return prices_for_dates(token, origin, destination, departure, return_on)
+            return prices_for_dates(
+                token, origin, destination, departure, return_on, direct=direct
+            )
         except FlightSearchUnavailable:
             return None
 
-    with ThreadPoolExecutor(max_workers=len(destinations)) as workers:
-        batches = list(workers.map(lookup, destinations))
+    searches = [(destination, False) for destination in destinations]
+    if compare:
+        # A one-way query can return only the cheapest offer for a route and date.
+        searches.extend((destination, True) for destination in destinations)
+    with ThreadPoolExecutor(max_workers=len(searches)) as workers:
+        batches = list(workers.map(lookup, searches))
     available = [batch for batch in batches if batch is not None]
     if not available:
         raise FlightSearchUnavailable
     offers = [offer for batch in available for offer in batch]
     offers.sort(key=lambda offer: offer.price)
-    return offers[:12], len(available) < len(destinations)
+    if compare:
+        # Both searches can return the same fare when the cheapest flight is direct.
+        offers = list({offer.model_dump_json(): offer for offer in offers}.values())
+    return offers if compare else offers[:12], len(available) < len(searches)

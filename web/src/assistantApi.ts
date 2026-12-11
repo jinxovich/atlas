@@ -1,5 +1,5 @@
 import { apiResponse, type Place } from "./api";
-import type { FlightResults } from "./FlightsPanel";
+import type { FlightComparison, FlightResults } from "./FlightsPanel";
 
 export interface Citation {
   title: string;
@@ -14,6 +14,7 @@ export interface FlightCard {
   return_on: string | null;
   adults: number;
   results: FlightResults;
+  comparison?: FlightComparison | null;
 }
 
 export interface TransportLeg {
