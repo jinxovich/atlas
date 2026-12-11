@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from openai import pydantic_function_tool
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError, computed_field
 from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -19,6 +20,7 @@ from .entry import (
     entry_today,
     known_passport,
 )
+from .flight_search import AirportCode
 from .flights import (
     FlightComparison,
     FlightPriority,
@@ -117,6 +119,129 @@ class Itinerary(BaseModel):
     days: Annotated[list[TripDay], Field(min_length=1, max_length=21)]
 
 
+class FlightReference(BaseModel):
+    search: Annotated[int, Field(ge=1)]
+    offer: Annotated[int, Field(ge=1)]
+    direction: Literal["outbound", "return"]
+
+
+class RouteLeg(TransportLeg):
+    departure_at: AwareDatetime | None = None
+    arrival_at: AwareDatetime | None = None
+    departure_airport: AirportCode | None = None
+    arrival_airport: AirportCode | None = None
+    flight_offer: FlightReference | None = None
+    cached_minutes: SkipJsonSchema[int | None] = None
+    cached_transfers: SkipJsonSchema[int | None] = None
+
+    def time_window(self) -> tuple[datetime, datetime] | None:
+        start = self.departure_at
+        if start is None:
+            return None
+        if self.flight_offer:
+            if not self.cached_minutes:
+                return None
+            return start, start + timedelta(minutes=self.cached_minutes)
+        if self.arrival_at and self.arrival_at > start:
+            return start, self.arrival_at
+        return None
+
+
+class RouteTiming(BaseModel):
+    minutes: int | None
+    overnight_connection: bool | None
+    airport_change: bool | None
+    needs_check: bool
+
+
+class RouteDirection(BaseModel):
+    legs: Annotated[list[RouteLeg], Field(min_length=1, max_length=8)]
+
+    @computed_field
+    @property
+    def timing(self) -> RouteTiming:
+        windows = [leg.time_window() for leg in self.legs]
+        connections = [
+            (previous[1], following[0])
+            for previous, following in pairwise(windows)
+            if previous and following
+        ]
+        first, last = windows[0], windows[-1]
+        complete = all(windows) and all(
+            arrival <= onwards for arrival, onwards in connections
+        )
+        minutes = None
+        if complete and first and last:
+            start = first[0].astimezone(UTC)
+            end = last[1].astimezone(UTC)
+            minutes = round((end - start).total_seconds() / 60)
+        overnight = any(
+            arrival.astimezone(onwards.tzinfo).date() < onwards.date()
+            for arrival, onwards in connections
+        )
+        flights = [leg for leg in self.legs if leg.mode == "flight"]
+        hidden_connections = any(
+            leg.flight_offer and leg.cached_transfers != 0 for leg in flights
+        )
+        flight_pairs = list(pairwise(flights))
+        airport_change = any(
+            first.arrival_airport
+            and second.departure_airport
+            and first.arrival_airport != second.departure_airport
+            for first, second in flight_pairs
+        )
+        if not airport_change and (
+            hidden_connections
+            or any(
+                not first.arrival_airport or not second.departure_airport
+                for first, second in flight_pairs
+            )
+        ):
+            airport_change = None
+        return RouteTiming(
+            minutes=minutes,
+            overnight_connection=overnight
+            if overnight or (complete and not hidden_connections)
+            else None,
+            airport_change=airport_change,
+            needs_check=not complete
+            or any(
+                leg.flight_offer or not leg.schedule_on_date
+                for leg in self.legs
+                if leg.mode in ("flight", "train", "bus", "ferry")
+            ),
+        )
+
+
+class RouteOption(BaseModel):
+    title: Name
+    directions: Annotated[list[RouteDirection], Field(min_length=1, max_length=2)]
+
+    def itinerary(self) -> Itinerary:
+        return Itinerary(
+            title=self.title,
+            days=[
+                TripDay(
+                    title="Туда" if index == 0 else "Обратно",
+                    stops=[
+                        TripStop(
+                            name=leg.destination,
+                            detail=leg.detail,
+                            place_id=leg.destination_id,
+                            transfers=[leg],
+                        )
+                        for leg in direction.legs
+                    ],
+                )
+                for index, direction in enumerate(self.directions)
+            ],
+        )
+
+
+class RouteComparison(BaseModel):
+    options: Annotated[list[RouteOption], Field(min_length=2, max_length=3)]
+
+
 TOOLS = {
     "find_places": (
         PlaceSearch,
@@ -181,6 +306,25 @@ TOOLS = {
             "и мест без подходящей статьи передавай photo_title=null."
         ),
     ),
+    "show_route_options": (
+        RouteComparison,
+        (
+            "Покажи 2–3 разных способа добраться между одними и теми же городами "
+            "на запрошенные даты. directions — сначала туда, затем обратно, если "
+            "запрошен обратный маршрут. Включи все последовательные участки и переезды "
+            "между аэропортами или вокзалами. Для конкретного результата find_flights "
+            "передай flight_offer: search — номер вызова с карточкой (поле search_number), "
+            "offer — позиция в results.offers начиная с 1, direction — outbound или return. "
+            "Такой перелёт оставь одним участком, если инструмент не показал его стыковки. "
+            "Для других участков укажи source_url из веб-поиска или read_page. Передавай "
+            "точные departure_at и arrival_at с местным смещением ISO 8601 только при "
+            "проверенном расписании на нужную дату; укажи departure_on и schedule_on_date=true. "
+            "Для неподтверждённых часов укажи null. "
+            "Для аэропортов передавай IATA, если он известен из источника. "
+            "Для origin_id и destination_id используй только ID из атласа. "
+            "Полное время и смена аэропорта вычисляются по данным участков."
+        ),
+    ),
 }
 
 
@@ -234,6 +378,7 @@ class AssistantTools:
     passport_country: str | None = None
     flights: list[FlightCard] = field(default_factory=list)
     itinerary: Itinerary | None = None
+    route_options: list[RouteOption] = field(default_factory=list)
     opened_pages: int = 0
     road_estimates: dict[tuple[str, str], RoadEstimate | None] = field(
         default_factory=dict
@@ -375,7 +520,10 @@ class AssistantTools:
             )
         if card not in self.flights:
             self.flights.append(card)
-        return card.model_dump(mode="json")
+        return {
+            **card.model_dump(mode="json"),
+            "search_number": self.flights.index(card) + 1,
+        }
 
     def read_page(self, query: ReadPage) -> dict:
         if not self.settings.browser_socket:
@@ -388,6 +536,67 @@ class AssistantTools:
     def show_itinerary(self, itinerary: Itinerary) -> dict:
         stops = [stop for day in itinerary.days for stop in day.stops]
         transfers = [leg for stop in stops for leg in stop.transfers]
+        self.enrich_transfers(transfers, stops)
+        self.itinerary = itinerary
+        return {
+            "visible_days": len(itinerary.days),
+            "road_estimates": [
+                {
+                    "origin": leg.origin,
+                    "destination": leg.destination,
+                    **leg.road.model_dump(),
+                }
+                for leg in transfers
+                if leg.road is not None
+            ],
+        }
+
+    def show_route_options(self, comparison: RouteComparison) -> dict:
+        transfers: list[TransportLeg] = []
+        for option in comparison.options:
+            for direction in option.directions:
+                for leg in direction.legs:
+                    if leg.flight_offer and not self.fill_flight_leg(leg):
+                        return {"error": "Выбери существующий перелёт из find_flights."}
+                    transfers.append(leg)
+        self.enrich_transfers(transfers, [])
+        self.route_options = comparison.options
+        return {"visible_options": len(comparison.options)}
+
+    def fill_flight_leg(self, leg: RouteLeg) -> bool:
+        ref = leg.flight_offer
+        if leg.mode != "flight" or ref is None or ref.search > len(self.flights):
+            return False
+        card = self.flights[ref.search - 1]
+        if ref.offer > len(card.results.offers):
+            return False
+        offer = card.results.offers[ref.offer - 1]
+        returning = ref.direction == "return"
+        departure = offer.return_at if returning else offer.departure_at
+        if departure is None:
+            return False
+        leg.origin, leg.destination = (
+            (offer.destination, offer.origin)
+            if returning
+            else (offer.origin, offer.destination)
+        )
+        # The cached fare can use a different airport than the model selected.
+        leg.origin_id = leg.destination_id = None
+        leg.departure_airport, leg.arrival_airport = leg.origin, leg.destination
+        leg.departure_on = departure.date()
+        leg.departure_at = departure if departure.utcoffset() is not None else None
+        leg.arrival_at = None
+        leg.cached_minutes = offer.duration_back if returning else offer.duration_to
+        leg.cached_transfers = offer.return_transfers if returning else offer.transfers
+        leg.source_url = offer.search_url
+        leg.schedule_on_date = False
+        leg.border_crossing = None
+        leg.detail = "Вариант из недавних результатов Aviasales."
+        return True
+
+    def enrich_transfers(
+        self, transfers: list[TransportLeg], stops: list[TripStop]
+    ) -> None:
         ids = {stop.place_id for stop in stops if stop.place_id}
         ids.update(
             place_id
@@ -439,19 +648,6 @@ class AssistantTools:
             ):
                 drive_legs.setdefault((start, end), []).append(leg)
         self.add_road_estimates(drive_legs)
-        self.itinerary = itinerary
-        return {
-            "visible_days": len(itinerary.days),
-            "road_estimates": [
-                {
-                    "origin": leg.origin,
-                    "destination": leg.destination,
-                    **leg.road.model_dump(),
-                }
-                for leg in transfers
-                if leg.road is not None
-            ],
-        }
 
     def add_road_estimates(
         self, legs: dict[tuple[str, str], list[TransportLeg]]

@@ -207,6 +207,20 @@
 .assistant-artifact .flight-results { margin-top: 9px; padding-top: 8px; }
 .assistant-artifact .flight-result-title h2 { font-size: 1rem; }
 .assistant-artifact .flight-offer-times { flex-wrap: wrap; gap: 1px 5px; }
+.route-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.route-option { border: 1px solid var(--rule); border-radius: 12px; padding: 10px; min-width: 0; }
+.route-option h4 { margin: 0 0 8px; overflow-wrap: anywhere; }
+.route-direction + .route-direction { border-top: 1px solid var(--rule); margin-top: 10px; padding-top: 10px; }
+.route-direction h5 { margin: 0; font-size: .79rem; overflow-wrap: anywhere; }
+.route-direction .route-time { margin: 3px 0; font-size: .9rem; font-weight: 600; }
+.route-direction .route-notes { margin: 4px 0 8px; padding-left: 16px; color: var(--muted); font-size: .77rem; }
+.route-direction .route-legs { list-style: none; display: grid; gap: 7px; padding: 0; margin: 6px 0 0; }
+.route-direction summary, .route-flight-cards summary { cursor: pointer; color: var(--accent-strong); font-size: .82rem; }
 .assistant-save { display: grid; justify-items: start; gap: 5px; margin-top: 12px; }
 
 .assistant-days, .assistant-days ul { list-style: none; margin: 0; padding: 0; }

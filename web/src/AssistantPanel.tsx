@@ -4,10 +4,11 @@ import { api, placeCountryName, placeName, type Place } from "./api";
 import { chatHistoryPath, sendMessage, type ChatHistory, type Conversation, type OutgoingMessage, type Reply, type ReplyMetrics } from "./assistantApi";
 import { FlightResultsPanel } from "./FlightsPanel";
 import { ItineraryDays } from "./ItineraryDays";
+import { RouteDetails } from "./RouteDetails";
 import { AssistantMarkdown, externalUrl } from "./AssistantMarkdown";
 import { AssistantMetrics } from "./AssistantMetrics";
 import { prefersReducedMotion } from "./motion";
-import type { Trip } from "./trip";
+import { savedRouteKey, type Trip } from "./trip";
 import "./AssistantPanel.css";
 
 interface Props {
@@ -19,7 +20,7 @@ interface Props {
   selected: Place | null;
   showError: (error: unknown, display: (message: string) => void) => void;
   onPlace: (id: string) => void;
-  savedTurns: ReadonlySet<string>;
+  savedRoutes: ReadonlySet<string>;
   onTripChange: (trip: Trip) => void;
 }
 
@@ -51,8 +52,10 @@ function ReplyText({ text, citations }: Pick<Reply, "text" | "citations">) {
   </>;
 }
 
-function SaveTrip({ turnId, saved, showError, onTripChange }: {
+function SaveTrip({ turnId, option = 0, title, saved, showError, onTripChange }: {
   turnId: string;
+  option?: number;
+  title?: string;
   saved: boolean;
   showError: Props["showError"];
   onTripChange: Props["onTripChange"];
@@ -63,7 +66,8 @@ function SaveTrip({ turnId, saved, showError, onTripChange }: {
     setSaving(true);
     setError("");
     try {
-      onTripChange(await api<Trip>(`/trips/from-assistant/${turnId}`, { method: "PUT" }));
+      const path = `/trips/from-assistant/${turnId}${option ? `?option=${option}` : ""}`;
+      onTripChange(await api<Trip>(path, { method: "PUT" }));
     } catch (failure) {
       showError(failure, setError);
     } finally {
@@ -72,25 +76,24 @@ function SaveTrip({ turnId, saved, showError, onTripChange }: {
   }
   return <div className="assistant-save">
     {saved ? <span className="assistant-meta" role="status"><Check size={15} /> Сохранено в поездках</span> :
-      <button className="light-button" type="button" onClick={save} disabled={saving}>
+      <button className="light-button" type="button" onClick={save} disabled={saving}
+        aria-label={title ? `Сохранить в поездки — ${title}` : undefined}>
         {saving ? <LoaderCircle size={16} className="spin" /> : <Luggage size={16} />} Сохранить в поездки
       </button>}
     {error && <p className="assistant-error" role="alert">{error}</p>}
   </div>;
 }
 
-function Answer({ turnId, reply, onPlace, saved, showError, onTripChange }: {
+function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }: {
   turnId: string;
   reply: Reply;
   onPlace: Props["onPlace"];
-  saved: boolean;
+  savedRoutes: Props["savedRoutes"];
   showError: Props["showError"];
   onTripChange: Props["onTripChange"];
 }) {
-  return <div className="assistant-answer">
-    {reply.metrics && <AssistantMetrics metrics={reply.metrics} />}
-    <ReplyText text={reply.text} citations={reply.citations} />
-    {reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
+  const options = reply.route_options ?? [];
+  const flightCards = reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
       <h3>{flight.origin} → {flight.destination}</h3>
       <p className="assistant-meta">
         {dateLabel(flight.departure)}
@@ -98,11 +101,31 @@ function Answer({ turnId, reply, onPlace, saved, showError, onTripChange }: {
         {" · " + flight.adults + " взр."}
       </p>
       <FlightResultsPanel result={flight.results} origin={flight.origin} comparison={flight.comparison} />
-    </section>)}
+  </section>);
+  return <div className="assistant-answer">
+    {reply.metrics && <AssistantMetrics metrics={reply.metrics} />}
+    <ReplyText text={reply.text} citations={reply.citations} />
+    {options.length > 0 && <section className="assistant-artifact">
+      <h3>Сравнение маршрутов</h3>
+      <div className="route-options">
+        {options.map((option, index) => <article key={index} className="route-option">
+          <h4>{option.title}</h4>
+          <RouteDetails option={option} />
+          <SaveTrip turnId={turnId} option={index + 1} title={option.title}
+            saved={savedRoutes.has(savedRouteKey(turnId, index + 1))}
+            showError={showError} onTripChange={onTripChange} />
+        </article>)}
+      </div>
+    </section>}
+    {options.length > 0 && flightCards.length > 0 ? <details className="assistant-artifact route-flight-cards">
+      <summary>Предложения перелётов</summary>
+      {flightCards}
+    </details> : flightCards}
     {reply.itinerary && <section className="assistant-artifact">
       <h3>{reply.itinerary.title}</h3>
       <ItineraryDays itinerary={reply.itinerary} turnId={turnId} onPlace={onPlace} />
-      <SaveTrip turnId={turnId} saved={saved} showError={showError} onTripChange={onTripChange} />
+      <SaveTrip turnId={turnId} saved={savedRoutes.has(savedRouteKey(turnId))}
+        showError={showError} onTripChange={onTripChange} />
     </section>}
   </div>;
 }
@@ -178,7 +201,7 @@ function ContextCitySearch({ places, onAdd, onClose, showError }: {
   </div>;
 }
 
-export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedTurns, onTripChange }: Props) {
+export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedRoutes, onTripChange }: Props) {
   const storageKey = `trip-jinx:chat:${username}`;
   const [chats, setChats] = useState<Conversation[] | null>(null);
   const [chatId, setChatId] = useState<string | null>(() => storedChat(storageKey));
@@ -533,9 +556,13 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
           {history && !history.enabled && <p className="assistant-info" role="status">
             Для работы чата нужно подключить модель.
           </p>}
-          {history?.enabled && !history.turns.length && !pending && <p className="assistant-info">
-            Расскажи, куда хочешь поехать и что тебе интересно.
-          </p>}
+          {history?.enabled && !history.turns.length && !pending && <div>
+            <p className="assistant-info">Расскажи, куда хочешь поехать и что тебе интересно.</p>
+            {!message.trim() && <button className="light-button" type="button" onClick={() => {
+              setMessage("Сравни способы добраться из ");
+              input.current?.focus();
+            }}>Сравнить способы добраться</button>}
+          </div>}
           {history?.has_older && <div className="assistant-older">
             <button type="button" className="light-button" onClick={loadOlder} disabled={olderLoading || Boolean(pending)}>
               {olderLoading ? "Загружаю…" : "Загрузить предыдущие сообщения"}
@@ -544,7 +571,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
           </div>}
           {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
             <UserMessage text={turn.message} places={turn.places ?? (turn.place ? [turn.place] : [])} />
-            <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} saved={savedTurns.has(turn.id)}
+            <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} savedRoutes={savedRoutes}
               showError={showError} onTripChange={onTripChange} />
           </article>)}
           {pending && <div className="assistant-turn">

@@ -184,7 +184,16 @@ class Trip(Base):
             ["assistant_turns.account_id", "assistant_turns.id"],
             name="trip_assistant_turn_fk",
         ),
-        UniqueConstraint("account_id", "assistant_turn_id", name="trip_assistant_turn"),
+        CheckConstraint(
+            "route_option BETWEEN 0 AND 3 AND (route_option = 0 OR assistant_turn_id IS NOT NULL)",
+            name="trip_route_option",
+        ),
+        UniqueConstraint(
+            "account_id",
+            "assistant_turn_id",
+            "route_option",
+            name="trip_assistant_route",
+        ),
     )
 
     account_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
@@ -195,3 +204,4 @@ class Trip(Base):
     end_on: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     assistant_turn_id: Mapped[str | None] = mapped_column(String(36))
+    route_option: Mapped[int] = mapped_column(server_default="0")

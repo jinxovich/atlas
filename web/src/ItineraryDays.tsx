@@ -1,4 +1,5 @@
 import { Bus, Car, Footprints, MapPin, Plane, Route, Ship, TrainFront } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Itinerary, TransportLeg } from "./assistantApi";
 import { StopPhoto } from "./StopPhoto";
 
@@ -18,7 +19,7 @@ const dateFormat = new Intl.DateTimeFormat("ru-RU", {
 });
 const distanceFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
 
-function TransferCard({ leg }: { leg: TransportLeg }) {
+export function TransferCard({ leg, children }: { leg: TransportLeg; children?: ReactNode }) {
   const { label, icon: Icon } = transportModes[leg.mode];
   const date = leg.departure_on && dateFormat.format(new Date(leg.departure_on));
   const minutes = leg.road && Math.max(1, Math.round(leg.road.time / 60));
@@ -30,6 +31,7 @@ function TransferCard({ leg }: { leg: TransportLeg }) {
     <p className="assistant-transfer-mode"><Icon size={15} aria-hidden="true" /> {label}</p>
     <strong>{leg.origin} → {leg.destination}</strong>
     <p>{leg.detail}</p>
+    {children}
     {scheduledModes.has(leg.mode) && <p>
       {leg.schedule_on_date && date ? `Расписание на ${date}`
         : date ? `${date} · уточнить расписание` : "Уточнить расписание на дату поездки"}

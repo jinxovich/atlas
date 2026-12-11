@@ -311,6 +311,42 @@ def test_assistant_compares_direct_and_connecting_offers(flight_catalog, monkeyp
     assert {q.get("direct", ["false"])[0] for q in queries} == {"false", "true"}
     assert [offer["price"] for offer in result["results"]["offers"]] == [11200, 10000]
     assert result["comparison"] == {"recommended": 0, "cheapest": 1, "fastest": 0}
+    route_args = {
+        "options": [
+            {
+                "title": title,
+                "directions": [
+                    {
+                        "legs": [
+                            {
+                                "mode": "flight",
+                                "origin": "Нью-Йорк",
+                                "destination": "Стамбул",
+                                "detail": "Перелёт.",
+                                "departure_at": f"{departure}T07:00:00-05:00",
+                                "flight_offer": {
+                                    "search": result["search_number"],
+                                    "offer": index,
+                                    "direction": "outbound",
+                                },
+                            }
+                        ]
+                    }
+                ],
+            }
+            for index, title in enumerate(("Прямой рейс", "С пересадкой"), start=1)
+        ]
+    }
+    assert tools.execute("show_route_options", json.dumps(route_args)) == {
+        "visible_options": 2
+    }
+    direct, connecting = tools.route_options
+    assert direct.directions[0].timing.minutes == 565
+    assert direct.directions[0].legs[0].departure_at.hour == 10
+    assert connecting.directions[0].timing.minutes == 900
+    assert connecting.directions[0].timing.airport_change is None
+    assert connecting.directions[0].timing.overnight_connection is None
+    assert connecting.directions[0].timing.needs_check
 
     cheapest = tools.find_flights(query.model_copy(update={"priority": "price"}))
     assert cheapest["results"]["offers"][0]["price"] == 10000
@@ -1224,6 +1260,31 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
     requests = []
     departure = date.today() + timedelta(days=14)
     reply = "Собрал маршрут. Перелёт можно проверить в Aviasales."
+    next_day = departure + timedelta(days=1)
+    timed_leg = {
+        "mode": "flight",
+        "origin": "Нью-Йорк",
+        "destination": "Лондон",
+        "departure_airport": "JFK",
+        "arrival_airport": "LHR",
+        "departure_on": departure.isoformat(),
+        "departure_at": f"{departure}T09:00:00-05:00",
+        "arrival_at": f"{departure}T21:00:00+00:00",
+        "source_url": "https://www.aviasales.ru/",
+        "schedule_on_date": True,
+        "detail": "Первый рейс.",
+    }
+    connection = {
+        **timed_leg,
+        "origin": "Лондон",
+        "destination": "Стамбул",
+        "departure_airport": "STN",
+        "arrival_airport": "IST",
+        "departure_on": next_day.isoformat(),
+        "departure_at": f"{next_day}T08:00:00+00:00",
+        "arrival_at": f"{next_day}T15:00:00+03:00",
+        "detail": "Пересадка на следующий день.",
+    }
 
     def road_response(url, *, timeout):
         params = parse_qs(urlsplit(url).query)
@@ -1269,6 +1330,32 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
                         "departure": departure.isoformat(),
                         "return_on": None,
                         "adults": 2,
+                    },
+                ),
+                call(
+                    "show_route_options",
+                    {
+                        "options": [
+                            {
+                                "title": "С пересадкой в Лондоне",
+                                "directions": [{"legs": [timed_leg, connection]}],
+                            },
+                            {
+                                "title": "Рейс и поезд",
+                                "directions": [
+                                    {
+                                        "legs": [
+                                            timed_leg,
+                                            {
+                                                **connection,
+                                                "mode": "train",
+                                                "source_url": "https://unverified.example/train",
+                                            },
+                                        ]
+                                    }
+                                ],
+                            },
+                        ]
                     },
                 ),
                 call(
@@ -1402,6 +1489,7 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
     events = assistant_events(owner.post("/api/assistant", json=message))
     assert {item["text"] for item in events if item["type"] == "status"} >= {
         "Проверяю перелёты в Aviasales…",
+        "Сравниваю варианты дороги…",
         "Собираю маршрут…",
     }
     assert events[-1]["type"] == "done"
@@ -1426,6 +1514,25 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
         owner.get(f"/api/trips/{trip['id']}/itinerary").json()
         == turn["reply"]["itinerary"]
     )
+    confirmed, partial = turn["reply"]["route_options"]
+    assert confirmed["directions"][0]["timing"] == {
+        "minutes": 1320,
+        "overnight_connection": True,
+        "airport_change": True,
+        "needs_check": False,
+    }
+    assert partial["directions"][0]["timing"]["minutes"] is None
+    assert partial["directions"][0]["timing"]["needs_check"]
+    assert partial["directions"][0]["legs"][1]["departure_at"] is None
+    save_route = f"/api/trips/from-assistant/{turn['id']}"
+    first = owner.put(save_route, params={"option": 1}).json()
+    second = owner.put(save_route, params={"option": 2}).json()
+    assert first["id"] != second["id"] != trip["id"]
+    assert first["route_option"] == 1 and second["route_option"] == 2
+    assert owner.put(save_route, params={"option": 1}).json() == first
+    assert owner.put(save_route, params={"option": 3}).status_code == 404
+    assert owner.get(f"/api/trips/{first['id']}/route").json() == confirmed
+    assert owner.get(f"/api/trips/{second['id']}/route").json() == partial
     assert assistant_events(owner.post("/api/assistant", json=message)) == [events[-1]]
     assert len(requests) == 2
 
@@ -1443,6 +1550,8 @@ def test_assistant_runs_tools_and_persists_only_complete_account_turns(
 
     guest = TestClient(app)
     assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+    assert guest.put(save_route, params={"option": 1}).status_code == 404
+    assert guest.get(f"/api/trips/{first['id']}/route").status_code == 404
     assert guest.get("/api/assistant").json() == {
         "enabled": True,
         "turns": [],
