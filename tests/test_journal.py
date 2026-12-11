@@ -274,6 +274,58 @@ def test_flights_return_aviasales_prices_for_exact_airports_and_dates(
         assert len(failed["alternatives"]) == 1
 
 
+def test_assistant_compares_direct_and_connecting_offers(flight_catalog, monkeypatch):
+    settings = replace(
+        flight_catalog.state.settings, travelpayouts_api_token="fixture-token"
+    )
+    tools = assistant_tools.AssistantTools(
+        engine=flight_catalog.state.engine, settings=settings, place=None
+    )
+    departure = date.today() + timedelta(days=14)
+    queries = []
+
+    def provider(url, *, timeout):
+        params = parse_qs(urlsplit(url).query)
+        queries.append(params)
+        direct = params.get("direct") == ["true"]
+        row = {
+            "origin": "JFK",
+            "destination": "IST",
+            "departure_at": f"{departure}T10:00:00-05:00",
+            "price": 11200 if direct else 10000,
+            "duration_to": 565 if direct else 900,
+            "transfers": 0 if direct else 1,
+        }
+        return BytesIO(json.dumps({"success": True, "data": [row]}).encode())
+
+    monkeypatch.setattr(flight_search, "urlopen", provider)
+    query = assistant_tools.FlightSearch(
+        origin_iata="JFK",
+        destination_id="airport:IST",
+        departure=departure,
+        return_on=None,
+        adults=1,
+    )
+    result = tools.find_flights(query)
+    assert len(queries) == 2
+    assert {q.get("direct", ["false"])[0] for q in queries} == {"false", "true"}
+    assert [offer["price"] for offer in result["results"]["offers"]] == [11200, 10000]
+    assert result["comparison"] == {"recommended": 0, "cheapest": 1, "fastest": 0}
+
+    cheapest = tools.find_flights(query.model_copy(update={"priority": "price"}))
+    assert cheapest["results"]["offers"][0]["price"] == 10000
+    assert cheapest["comparison"] == {"recommended": 0, "cheapest": 0, "fastest": 1}
+
+    over_budget = tools.find_flights(
+        query.model_copy(update={"max_price": 10500, "max_transfers": 0})
+    )
+    assert over_budget["comparison"] == {
+        "recommended": None,
+        "cheapest": None,
+        "fastest": None,
+    }
+
+
 def test_city_layer_picks_cities_in_bounds_and_crosses_the_dateline(app):
     east = place("city:east", "city", "Восточный", country="country:USA")
     east.longitude, east.latitude, east.importance = 175, 52, 100

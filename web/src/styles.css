@@ -349,6 +349,7 @@ a { color: inherit; }
 .flight-result-title h2 { font: 600 1.24rem/1.2 var(--font-ui); margin: 0; }
 .flight-result-title span { font-size: .72rem; color: var(--muted); }
 .flight-offer { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.flight-offer-label { display: block; margin-bottom: 6px; }
 .flight-offer-heading, .flight-offer-times { display: flex; justify-content: space-between; gap: 8px; }
 .flight-offer-heading strong:first-child { display: inline-flex; align-items: center; gap: 5px; }
 .flight-offer-times { flex-wrap: wrap; margin-top: 3px; font-size: .78rem; }

@@ -19,7 +19,15 @@ from .entry import (
     entry_today,
     known_passport,
 )
-from .flights import FlightQuery, FlightResults, find_airports, find_prices
+from .flights import (
+    FlightComparison,
+    FlightPriority,
+    FlightQuery,
+    FlightResults,
+    compare_offers,
+    find_airports,
+    find_prices,
+)
 from .journal import PlaceInfo, known_place, match_places
 from .models import Place
 from .road_routes import RoadEstimate, driving_link, estimate_drive
@@ -52,6 +60,9 @@ class FlightSearch(BaseModel):
     departure: date
     return_on: date | None
     adults: Annotated[int, Field(ge=1, le=9)]
+    priority: FlightPriority | None = None
+    max_price: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+    max_transfers: Annotated[int, Field(ge=0)] | None = None
 
 
 class EntryCheck(BaseModel):
@@ -67,6 +78,7 @@ class FlightCard(BaseModel):
     return_on: date | None
     adults: int
     results: FlightResults
+    comparison: FlightComparison | None = None
 
 
 class TransportLeg(BaseModel):
@@ -123,10 +135,16 @@ TOOLS = {
     "find_flights": (
         FlightSearch,
         (
-            "Найди недавние цены Aviasales и ссылки на актуальный поиск. "
+            "Сравни недавние предложения Aviasales и порекомендуй перелёт. "
             "Укажи IATA аэропорта вылета, точные даты и число взрослых. "
             "destination_id — ID города, страны или аэропорта из каталога, "
-            "либо null для выбранного места. return_on — null для билета в одну сторону."
+            "либо null для выбранного места. return_on — null для билета в одну сторону. "
+            "priority: price — дешевле, duration — быстрее, transfers — меньше пересадок, "
+            "balanced или null — меньше пересадок, затем быстрее в пределах 120% "
+            "цены самого дешёвого подходящего варианта. "
+            "max_price — если задан потолок цены в рублях на одного пассажира за "
+            "весь авиабилет, иначе null. max_transfers — максимум в каждом направлении "
+            "при явном ограничении (0 для прямого рейса), иначе null."
         ),
     ),
     "check_entry_rules": (
@@ -335,14 +353,25 @@ class AssistantTools:
                 ),
                 db,
                 self.settings.travelpayouts_api_token,
+                compare=True,
             )
+            comparison = None
+            if results.offers:
+                offers, comparison = compare_offers(
+                    results.offers,
+                    query.priority or "balanced",
+                    query.max_price,
+                    query.max_transfers,
+                )
+                results = results.model_copy(update={"offers": offers})
             card = FlightCard(
                 origin=query.origin_iata,
                 destination=destination.name_local or destination.name,
                 departure=query.departure,
                 return_on=query.return_on,
                 adults=query.adults,
-                results=results.model_copy(update={"offers": results.offers[:6]}),
+                results=results,
+                comparison=comparison,
             )
         if card not in self.flights:
             self.flights.append(card)
