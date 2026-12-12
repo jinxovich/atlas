@@ -1,15 +1,22 @@
 import { ArrowLeft, CalendarDays, Check, ChevronRight, Luggage, MessageCircle, Pencil, Plus, Undo2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, type Place } from "./api";
 import type { Itinerary, RouteOption } from "./assistantApi";
 import { ItineraryDays } from "./ItineraryDays";
 import { RouteDetails } from "./RouteDetails";
+import { TripWorkspace } from "./TripWorkspace";
 import { useContentEntrance } from "./motion";
 import type { Trip, TripDetails, TripStatus } from "./trip";
+import type { TripItem } from "./workspace";
 import "./TripsPanel.css";
 
 interface Props {
   trips: Trip[] | null;
+  username: string;
+  requestedTrip: { id: string; place?: Place } | null;
+  decisionVersion: number;
+  onPickMap: (tripId: string) => void;
+  onAskAssistant: (tripId: string, item: TripItem, revision: number) => void;
   loadError: string;
   onRetry: () => void;
   onPlan: () => void;
@@ -57,9 +64,13 @@ function SavedItinerary({ trip, onPlace, showError }: {
   </section>;
 }
 
-export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripChange, showError }: Props) {
+export function TripsPanel({
+  trips, username, requestedTrip, decisionVersion, onPickMap, onAskAssistant,
+  loadError, onRetry, onPlan, onPlace, onTripChange, showError,
+}: Props) {
   const [category, setCategory] = useState<TripStatus>("planned");
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(requestedTrip?.id ?? null);
+  const [pickedCity, setPickedCity] = useState<Place | undefined>(requestedTrip?.place);
   const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -70,7 +81,7 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
 
   function back() {
     if (editing) setEditing(false);
-    else setActiveId(null);
+    else { setActiveId(null); setPickedCity(undefined); }
     setError("");
   }
 
@@ -142,13 +153,20 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
         </div>
         <button className="primary" type="submit" disabled={pending}><Check size={17} />{pending ? "Сохраняю…" : "Сохранить"}</button>
       </form> : active ? <>
-        <div className="trip-actions">
+        {(active.role ?? "owner") === "owner" && <div className="trip-actions">
           <button className="light-button" type="button" onClick={() => setEditing(true)} disabled={pending}><Pencil size={15} /> Изменить</button>
           <button className="light-button" type="button" onClick={moveTrip} disabled={pending}>
             {active.status === "planned" ? <><Check size={16} /> Завершить поездку</> : <><Undo2 size={16} /> Вернуть в планы</>}
           </button>
-        </div>
-        {active.assistant_turn_id && <SavedItinerary key={active.id} trip={active} onPlace={onPlace} showError={showError} />}
+        </div>}
+        <TripWorkspace key={active.id} trip={active} username={username} selectedPlace={pickedCity}
+          decisionVersion={decisionVersion} onPickMap={() => onPickMap(active.id)}
+          onAskAssistant={(item, revision) => onAskAssistant(active.id, item, revision)}
+          onPlace={onPlace} showError={showError} />
+        {(active.role ?? "owner") === "owner" && active.assistant_turn_id && <details className="trip-workspace-section">
+          <summary>Исходный план Trip Supporter</summary>
+          <SavedItinerary key={active.id} trip={active} onPlace={onPlace} showError={showError} />
+        </details>}
       </> : <>
         <div className="trip-actions">
           {planned && <button className="primary" type="button" onClick={onPlan}><MessageCircle size={17} /> Спланировать поездку</button>}
@@ -160,7 +178,7 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
         </div>}
         {items?.length ? <ul className="place-list trip-list">
           {items.map((trip) => <li key={trip.id}>
-            <button type="button" onClick={() => setActiveId(trip.id)}>
+            <button type="button" onClick={() => { setPickedCity(undefined); setActiveId(trip.id); }}>
               <span className="place-icon"><Luggage size={17} /></span>
               <span className="place-text"><strong>{trip.title}</strong>{dates(trip) && <small>{dates(trip)}</small>}</span>
               <ChevronRight size={16} />
@@ -168,6 +186,7 @@ export function TripsPanel({ trips, loadError, onRetry, onPlan, onPlace, onTripC
           </li>)}
         </ul> : !loadError && (trips ? <p className="empty">{planned ? "Пока нет запланированных поездок." : "Пока нет прошедших поездок."}</p> :
           <p className="empty" role="status">Загружаю поездки…</p>)}
+        <a className="travel-link" href="/offline-trips.html">Скачанные поездки</a>
       </>}
     </div>
   </>;

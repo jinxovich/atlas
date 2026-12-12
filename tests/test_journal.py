@@ -30,6 +30,104 @@ from trip_jinx.journal import normalize
 from trip_jinx.main import create_app
 from trip_jinx.models import Account, AssistantConversation, AssistantTurn, Base, Place
 
+
+def test_trip_workspace_edit_share_and_private_pdf(app):
+    with TestClient(app) as owner, TestClient(app) as guest, TestClient(app) as public:
+        assert log_in(owner).status_code == 200
+        assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+        trip = owner.post(
+            "/api/trips",
+            json={
+                "title": "Семейная поездка",
+                "status": "planned",
+                "start_on": "2027-01-21",
+                "end_on": "2027-01-23",
+            },
+        ).json()
+        root = f"/api/trips/{trip['id']}"
+        plan = root + "/workspace"
+        assert guest.get(plan).status_code == 404
+        response = owner.patch(
+            plan,
+            json={
+                "revision": 0,
+                "action": "save",
+                "item": {
+                    "kind": "flight",
+                    "title": "Перелёт",
+                    "place_id": "airport:IST",
+                    "start_at": "2027-01-21T09:00:00-05:00",
+                    "end_at": "2027-01-21T23:10:00+03:00",
+                    "detail": "Личная заметка",
+                },
+            },
+        )
+        assert response.status_code == 200
+        item = response.json()["items"][0]
+        assert response.json()["revision"] == 1
+        booking = {
+            "provider": "Рейс 123",
+            "reference": "PRIVATE-CODE",
+            "address": "Личный адрес",
+        }
+        edit = {
+            "revision": 1,
+            "action": "booking",
+            "item_id": item["id"],
+            "booking": booking,
+        }
+        assert owner.patch(plan, json=edit).status_code == 200
+        assert owner.patch(plan, json=edit).status_code == 409
+
+        payload = b"%PDF-1.7\n" + b"x" * 29000
+        upload = owner.post(
+            root + "/documents",
+            json={
+                "item_id": item["id"],
+                "name": "билет.pdf",
+                "size": len(payload),
+            },
+        ).json()
+        file = f"{root}/documents/{upload['id']}"
+        assert owner.put(file).status_code == 409
+        assert guest.get(file).status_code == 404
+        for index, offset in enumerate(range(0, len(payload), upload["chunk_size"])):
+            part = f"{file}/parts/{index}"
+            data = payload[offset : offset + upload["chunk_size"]]
+            assert owner.put(part, content=data).status_code == 204
+            assert owner.put(part, content=data).status_code == 204
+        assert owner.put(file).status_code == 200
+        assert owner.get(file).content == payload
+
+        link = owner.put(root + "/share").json()
+        preview = public.post("/api/trips/shared", json=link)
+        assert preview.status_code == 200
+        assert preview.json()["items"][0]["title"] == "Перелёт"
+        assert (
+            "PRIVATE-CODE" not in preview.text and "Личная заметка" not in preview.text
+        )
+        assert public.get(file).status_code == 401
+        assert owner.delete(root + "/share").status_code == 204
+        assert public.post("/api/trips/shared", json=link).status_code == 404
+
+        add_member = {"username": "traveler", "role": "viewer"}
+        assert owner.put(root + "/members", json=add_member).status_code == 200
+        assert guest.get("/api/trips").json()[0]["role"] == "viewer"
+        assert guest.get(file).content == payload
+        assert guest.patch(plan, json={**edit, "revision": 2}).status_code == 403
+        assert guest.put(root + "/share").status_code == 403
+        assert (
+            owner.put(
+                root + "/members", json={**add_member, "role": "editor"}
+            ).status_code
+            == 200
+        )
+        assert guest.patch(plan, json={**edit, "revision": 2}).status_code == 200
+        assert owner.delete(root + "/members/traveler").status_code == 204
+        assert guest.get(plan).status_code == 404
+        assert guest.get(file).status_code == 404
+
+
 PASSWORD = "temporary-test-password"
 GUEST_PASSWORD = "another-temporary-password"
 

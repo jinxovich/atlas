@@ -1,7 +1,8 @@
 import { ArrowRight, LoaderCircle, Luggage, Map, Plane } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, RequestError } from "./api";
 import { Notice } from "./AtlasChrome";
+import { offlineStore } from "./workspace";
 
 interface AccountSession {
   username: string;
@@ -10,6 +11,7 @@ interface AccountSession {
 
 const Dashboard = lazy(() => import("./Dashboard"));
 const GuestAtlas = lazy(() => import("./GuestAtlas"));
+const SharedTripPage = lazy(() => import("./SharedTripPage"));
 
 function Login({ onLogin, onBack }: { onLogin: (account: AccountSession) => void; onBack: () => void }) {
   const [pending, setPending] = useState(false);
@@ -59,17 +61,28 @@ function Login({ onLogin, onBack }: { onLogin: (account: AccountSession) => void
 export function App() {
   const [account, setAccount] = useState<AccountSession | null | undefined>(undefined);
   const [showLogin, setShowLogin] = useState(false);
-  const expired = useCallback(() => setAccount(null), []);
+  const [share] = useState(() => new URLSearchParams(location.hash.slice(1)).get("trip"));
+  const remember = useCallback(async (result: AccountSession | null) => {
+    await offlineStore().then((store) => store.setOwner(result?.username ?? null)).catch(() => undefined);
+    setAccount(result);
+  }, []);
+  const expired = useCallback(() => { void remember(null); }, [remember]);
   useEffect(() => {
+    if (share) return;
     const controller = new AbortController();
-    api<AccountSession>("/auth/session", { signal: controller.signal }).then(setAccount).catch(() => {
-      if (!controller.signal.aborted) setAccount(null);
+    api<AccountSession>("/auth/session", { signal: controller.signal }).then((result) => {
+      if (!controller.signal.aborted) void remember(result);
+    }).catch((failure) => {
+      if (controller.signal.aborted) return;
+      if (failure instanceof RequestError && failure.status === 401) expired();
+      else setAccount(null);
     });
     return () => controller.abort();
-  }, []);
+  }, [expired, remember, share]);
   const loading = <main className="boot"><LoaderCircle className="spin" aria-label="Открываю атлас" /></main>;
+  if (share) return <Suspense fallback={loading}><SharedTripPage token={share} /></Suspense>;
   if (account === undefined) return loading;
-  if (showLogin) return <Login onLogin={(result) => { setAccount(result); setShowLogin(false); }}
+  if (showLogin) return <Login onLogin={(result) => { void remember(result).then(() => setShowLogin(false)); }}
     onBack={() => setShowLogin(false)} />;
   return <Suspense fallback={loading}>
     {account ? <Dashboard username={account.username} canManageAccounts={account.can_manage_accounts}

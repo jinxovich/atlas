@@ -18,6 +18,7 @@ import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
 import { savedRouteKey, type Trip } from "./trip";
+import type { TripItem } from "./workspace";
 import { visitDraft, VisitEditor, type DraftVisit } from "./VisitEditor";
 
 const allKinds = Object.keys(kinds) as Kind[];
@@ -57,6 +58,10 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const [trips, setTrips] = useState<Trip[] | null>(null);
   const [tripsError, setTripsError] = useState("");
   const [tripsRefresh, setTripsRefresh] = useState(0);
+  const [tripMapTarget, setTripMapTarget] = useState<string | null>(null);
+  const [requestedTrip, setRequestedTrip] = useState<{ id: string; place?: Place } | null>(null);
+  const [replacement, setReplacement] = useState<{ tripId: string; item: TripItem; revision: number; prompt: string } | null>(null);
+  const [decisionVersion, setDecisionVersion] = useState(0);
   const loadVersion = useRef(0);
   const pickVersion = useRef(0);
   const sidePanel = useRef<HTMLElement>(null);
@@ -177,6 +182,11 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
 
   function choose(place: Place, scrollToDetails = true) {
     ++pickVersion.current;
+    if (tripMapTarget && (place.kind === "city" || place.kind === "airport")) {
+      switchView("trips");
+      setRequestedTrip({ id: tripMapTarget, place });
+      return;
+    }
     setSelected(place);
     setCountryBrowse((current) => {
       if (place.kind === "country") {
@@ -272,6 +282,9 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     setView(next);
     setKind("all");
     setNotice("");
+    setTripMapTarget(null);
+    setRequestedTrip(null);
+    setReplacement(null);
     resetSelection();
     if (next !== view) {
       if (next === "entry") {
@@ -291,13 +304,45 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     if (window.matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
+  function openTripMap(id: string) {
+    switchView("places");
+    setTripMapTarget(id);
+  }
+
+  function askReplacement(tripId: string, item: TripItem, revision: number) {
+    const date = item.start_at?.slice(0, 10) ?? item.day;
+    const route = [item.origin, item.destination || item.title].filter(Boolean).join(" → ");
+    const prompt = `Сравни варианты замены участка «${route}»${date ? " на " + date : ""}. Только в одну сторону. Покажи карточки вариантов маршрута.`;
+    setReplacement({ tripId, item, revision, prompt });
+    setAssistantOpen(true);
+  }
+
+  async function applyReplacement(turnId: string, option: number) {
+    if (!replacement) return;
+    const { tripId, item, revision } = replacement;
+    try {
+      await api(`/trips/${tripId}/workspace`, { method: "PATCH", body: JSON.stringify({
+        action: "replace", item_id: item.id, revision, turn_id: turnId, option,
+      }) });
+    } catch (failure) {
+      if (failure instanceof RequestError && failure.status === 409) {
+        setDecisionVersion((value) => value + 1);
+      }
+      throw failure;
+    }
+    setReplacement(null);
+    setDecisionVersion((value) => value + 1);
+    setAssistantOpen(false);
+    setNotice("Участок обновлён. Проверь стыковки и бронь.");
+  }
+
   const entry = journal.entries.find(({ place }) => place.id === selected?.id);
   const visited = new Set(journal.visited_ids);
   const list = view === "journal"
     ? journal.entries.filter(({ place }) => kind === "all" || place.kind === kind).map(({ place }) => place)
     : places;
-  const savedRoutes = new Set((trips ?? []).flatMap(({ assistant_turn_id: id, route_option: option }) =>
-    id ? [savedRouteKey(id, option)] : []));
+  const savedRoutes = new Set((trips ?? []).flatMap(({ assistant_turn_id: id, route_option: option, role }) =>
+    id && (!role || role === "owner") ? [savedRouteKey(id, option)] : []));
   const assistantLauncher = view === "places";
   const countryOpen = !showFlights && selected?.kind === "country" && (view === "places" || view === "journal");
   const parentCountryId = selected?.country_id;
@@ -345,12 +390,20 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
       <div className={`workspace${view === "profile" ? " show-profile" : view === "trips" ? " show-trips" : assistantLauncher ? " has-assistant" : ""}${countryOpen ? " country-open" : ""}`}>
         <aside ref={sidePanel} className="side-panel" aria-label={view === "entry" ? "Условия въезда" : view === "trips" ? "Поездки" : view === "profile" ? "Личный кабинет" : "Места и визиты"}>
           <div className="panel-content" ref={panelContent}>
+          {tripMapTarget && <div className="panel-notice">
+            <Notice>Выбери город или аэропорт на карте, чтобы добавить его в поездку.</Notice>
+            <button className="light-button" type="button" onClick={() => {
+              const id = tripMapTarget; switchView("trips"); setRequestedTrip({ id });
+            }}>Вернуться в поездку</button>
+          </div>}
+          {view === "trips" && notice && <div className="panel-notice"><Notice>{notice}</Notice></div>}
           {view === "profile" ? <ProfilePanel username={username}
             signingOut={pending} notice={notice}
             onSignOut={signOut} onOpenJournal={() => switchView("journal")} onOpenTrips={() => switchView("trips")}
             showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
-          : view === "trips" ? <TripsPanel trips={trips} loadError={tripsError} onTripChange={tripChanged} showError={showError}
+          : view === "trips" ? <TripsPanel trips={trips} username={username} requestedTrip={requestedTrip} decisionVersion={decisionVersion}
+            onPickMap={openTripMap} onAskAssistant={askReplacement} loadError={tripsError} onTripChange={tripChanged} showError={showError}
             onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
@@ -453,7 +506,8 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
       </div>}
       <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={username}
-        selected={selected} showError={showError} onPlace={showPlaceOnMap} savedRoutes={savedRoutes} onTripChange={tripChanged} />
+        selected={selected} showError={showError} onPlace={showPlaceOnMap} savedRoutes={savedRoutes} onTripChange={tripChanged}
+        replacement={replacement} onApplyReplacement={applyReplacement} />
     </main>
   );
 }

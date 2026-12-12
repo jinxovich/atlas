@@ -11,12 +11,14 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
     false,
     func,
     select,
+    text,
     true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, column_property, mapped_column
@@ -205,3 +207,68 @@ class Trip(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     assistant_turn_id: Mapped[str | None] = mapped_column(String(36))
     route_option: Mapped[int] = mapped_column(server_default="0")
+    workspace: Mapped[list[dict] | None] = mapped_column(JSON)
+    workspace_version: Mapped[int] = mapped_column(server_default="0")
+    share_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+
+
+class TripMember(Base):
+    __tablename__ = "trip_members"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "trip_id"],
+            ["trips.account_id", "trips.id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("role IN ('viewer', 'editor')", name="trip_member_role"),
+    )
+
+    owner_id: Mapped[int] = mapped_column(primary_key=True)
+    trip_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("accounts.id"), primary_key=True, index=True
+    )
+    role: Mapped[str] = mapped_column(String(6))
+
+
+class TripDocument(Base):
+    __tablename__ = "trip_documents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["owner_id", "trip_id"],
+            ["trips.account_id", "trips.id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_trip_documents_trip", "owner_id", "trip_id"),
+        Index(
+            "ix_trip_documents_ready_item",
+            "owner_id",
+            "trip_id",
+            "item_id",
+            unique=True,
+            postgresql_where=text("ready"),
+            sqlite_where=text("ready"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[int]
+    trip_id: Mapped[str] = mapped_column(String(36))
+    item_id: Mapped[str] = mapped_column(String(36))
+    uploader_id: Mapped[int] = mapped_column(ForeignKey("accounts.id"))
+    name: Mapped[str] = mapped_column(String(160))
+    size: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ready: Mapped[bool] = mapped_column(Boolean, server_default=false())
+
+
+class TripDocumentPart(Base):
+    __tablename__ = "trip_document_parts"
+
+    document_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("trip_documents.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    index: Mapped[int] = mapped_column(primary_key=True)
+    content: Mapped[bytes] = mapped_column(LargeBinary)

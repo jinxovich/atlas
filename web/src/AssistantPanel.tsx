@@ -22,6 +22,8 @@ interface Props {
   onPlace: (id: string) => void;
   savedRoutes: ReadonlySet<string>;
   onTripChange: (trip: Trip) => void;
+  replacement: { prompt: string } | null;
+  onApplyReplacement: (turnId: string, option: number) => Promise<void>;
 }
 
 const russianDate = new Intl.DateTimeFormat("ru", {
@@ -84,14 +86,17 @@ function SaveTrip({ turnId, option = 0, title, saved, showError, onTripChange }:
   </div>;
 }
 
-function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }: {
+function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange, onApplyReplacement }: {
   turnId: string;
   reply: Reply;
   onPlace: Props["onPlace"];
   savedRoutes: Props["savedRoutes"];
   showError: Props["showError"];
   onTripChange: Props["onTripChange"];
+  onApplyReplacement?: Props["onApplyReplacement"];
 }) {
+  const [applying, setApplying] = useState<number | null>(null);
+  const [applyError, setApplyError] = useState("");
   const options = reply.route_options ?? [];
   const flightCards = reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
       <h3>{flight.origin} → {flight.destination}</h3>
@@ -102,6 +107,13 @@ function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }
       </p>
       <FlightResultsPanel result={flight.results} origin={flight.origin} comparison={flight.comparison} />
   </section>);
+  async function apply(option: number) {
+    setApplying(option);
+    setApplyError("");
+    try { await onApplyReplacement?.(turnId, option); }
+    catch (failure) { showError(failure, setApplyError); }
+    finally { setApplying(null); }
+  }
   return <div className="assistant-answer">
     {reply.metrics && <AssistantMetrics metrics={reply.metrics} />}
     <ReplyText text={reply.text} citations={reply.citations} />
@@ -111,11 +123,17 @@ function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }
         {options.map((option, index) => <article key={index} className="route-option">
           <h4>{option.title}</h4>
           <RouteDetails option={option} />
-          <SaveTrip turnId={turnId} option={index + 1} title={option.title}
+          {onApplyReplacement && option.directions.length === 1 ? <div className="assistant-save">
+            <button type="button" className="light-button" disabled={applying !== null}
+              onClick={() => void apply(index + 1)}>
+              {applying === index + 1 ? "Обновляю поездку…" : "Заменить участок"}
+            </button>
+          </div> : <SaveTrip turnId={turnId} option={index + 1} title={option.title}
             saved={savedRoutes.has(savedRouteKey(turnId, index + 1))}
-            showError={showError} onTripChange={onTripChange} />
+            showError={showError} onTripChange={onTripChange} />}
         </article>)}
       </div>
+      {applyError && <p className="assistant-error" role="alert">{applyError}</p>}
     </section>}
     {options.length > 0 && flightCards.length > 0 ? <details className="assistant-artifact route-flight-cards">
       <summary>Предложения перелётов</summary>
@@ -201,7 +219,10 @@ function ContextCitySearch({ places, onAdd, onClose, showError }: {
   </div>;
 }
 
-export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedRoutes, onTripChange }: Props) {
+export function AssistantPanel({
+  visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedRoutes,
+  onTripChange, replacement, onApplyReplacement,
+}: Props) {
   const storageKey = `trip-jinx:chat:${username}`;
   const [chats, setChats] = useState<Conversation[] | null>(null);
   const [chatId, setChatId] = useState<string | null>(() => storedChat(storageKey));
@@ -215,6 +236,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [message, setMessage] = useState("");
+  const [replacementAnswer, setReplacementAnswer] = useState<{ id: string; request: NonNullable<Props["replacement"]> } | null>(null);
   const [contexts, setContexts] = useState(new Map<string | null, Place[]>());
   const [contextSearchOpen, setContextSearchOpen] = useState(false);
   const [pending, setPending] = useState<{ text: string; places: Place[]; startedAt: number } | null>(null);
@@ -243,6 +265,12 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const contextFull = places.length >= maxContextPlaces;
   const knownChat = chats?.some(({ id }) => id === chatId) ?? false;
   const expanded = open && visible;
+
+  useEffect(() => {
+    if (!replacement) return;
+    setMessage((current) => current.trim() ? current.trim() + "\n\n" + replacement.prompt : replacement.prompt);
+    setReplacementAnswer(null);
+  }, [replacement]);
 
   function updateContext(next: Place[]) {
     setContexts((current) => new Map(current).set(chatId, next));
@@ -439,6 +467,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
       ? previous
       : { id: crypto.randomUUID(), message: text, place_ids: placeIds, conversation_id: chatId };
     attempt.current = outgoing;
+    if (replacement) setReplacementAnswer({ id: outgoing.id, request: replacement });
     const controller = new AbortController();
     active.current = controller;
     ++loadVersion.current;
@@ -572,7 +601,9 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
           {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
             <UserMessage text={turn.message} places={turn.places ?? (turn.place ? [turn.place] : [])} />
             <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} savedRoutes={savedRoutes}
-              showError={showError} onTripChange={onTripChange} />
+              showError={showError} onTripChange={onTripChange}
+              onApplyReplacement={replacementAnswer?.id === turn.id && replacementAnswer.request === replacement
+                ? onApplyReplacement : undefined} />
           </article>)}
           {pending && <div className="assistant-turn">
             <UserMessage text={pending.text} places={pending.places} />
