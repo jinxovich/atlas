@@ -56,6 +56,7 @@ router.include_router(assistant_conversations.router)
 logger = logging.getLogger(__name__)
 HISTORY_LIMIT = 40
 MODEL_HISTORY = 8
+SELECTEL_TOOL_ROUNDS = 7
 MAX_CONTEXT_PLACES = 10
 PlaceId = Annotated[str, Field(min_length=1, max_length=64)]
 STREAM_HEADERS = {"X-Accel-Buffering": "no"}
@@ -685,9 +686,22 @@ async def generate_selectel(
         timeout=30,
         max_retries=0,
     ) as client:
-        for _ in range(7):
+        for round_number in range(SELECTEL_TOOL_ROUNDS + 1):
+            final_round = round_number == SELECTEL_TOOL_ROUNDS
+            if final_round:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "Заверши ответ по исходному запросу на основе уже собранных "
+                            "данных. Пометь цены, время и условия въезда, которые ещё "
+                            "нужно проверить. Если данных мало, дай полезный черновик."
+                        ),
+                    }
+                )
             reply = ChatRound()
-            async for text in reply.stream(client, model, messages, definitions):
+            schemas = [] if final_round else definitions
+            async for text in reply.stream(client, model, messages, schemas):
                 yield event("delta", text=text)
             metrics.add_usage(chat_tokens(reply.usage))
             yield metrics_event(metrics)
@@ -704,7 +718,8 @@ async def generate_selectel(
                 return
             calls = list(reply.calls.values())
             if (
-                reply.finish_reason != "tool_calls"
+                final_round
+                or reply.finish_reason != "tool_calls"
                 or not calls
                 or any(not call.id or not call.name for call in calls)
             ):
@@ -754,7 +769,6 @@ async def generate_selectel(
                         "content": json.dumps(result, ensure_ascii=False),
                     }
                 )
-    raise IncompleteReply
 
 
 async def generate(

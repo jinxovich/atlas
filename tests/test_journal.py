@@ -1992,6 +1992,73 @@ def test_trip_supporter_reads_current_plan_and_adds_to_the_same_trip(app, monkey
         )
 
 
+def test_selectel_finishes_after_tool_round_limit(app, monkeypatch):
+    app.state.settings = replace(app.state.settings, selectel_api_key="test-selectel")
+    requests = []
+
+    def mock_selectel(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if "tools" in body:
+            delta = {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": f"lookup_{len(requests)}",
+                        "type": "function",
+                        "function": {
+                            "name": "find_places",
+                            "arguments": json.dumps(
+                                {
+                                    "query": "Турция",
+                                    "kind": "country",
+                                    "country_id": None,
+                                }
+                            ),
+                        },
+                    }
+                ]
+            }
+            finish_reason = "tool_calls"
+        else:
+            tool_results = [m for m in body["messages"] if m["role"] == "tool"]
+            assert len(tool_results) == 7
+            assert json.loads(tool_results[-1]["content"])["places"][0]["id"] == (
+                "country:TUR"
+            )
+            delta = {"content": "Вот черновик маршрута по Турции."}
+            finish_reason = "stop"
+
+        chunk = {
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]
+        }
+        return httpx.Response(
+            200,
+            text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    def model_client(**kwargs):
+        return AsyncOpenAI(
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(mock_selectel)),
+            **kwargs,
+        )
+
+    monkeypatch.setattr(assistant, "AsyncOpenAI", model_client)
+    client = TestClient(app)
+    assert log_in(client).status_code == 200
+    response = client.post(
+        "/api/assistant",
+        json={"id": str(uuid4()), "message": "Спланируй поездку в Турцию."},
+    )
+    events = assistant_events(response)
+
+    assert len(requests) == 8
+    assert events[-1]["type"] == "done"
+    assert events[-1]["turn"]["reply"]["text"] == "Вот черновик маршрута по Турции."
+    assert client.get("/api/assistant").json()["turns"] == [events[-1]["turn"]]
+
+
 def test_conversations_keep_context_and_history_separate(app, monkeypatch):
     app.state.settings = replace(app.state.settings, selectel_api_key="fake")
     monkeypatch.setattr(assistant, "HISTORY_LIMIT", 1)

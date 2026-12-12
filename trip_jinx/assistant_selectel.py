@@ -34,14 +34,15 @@ class ChatRound:
     async def stream(
         self, client: AsyncOpenAI, model: str, messages: list, schemas: list[dict]
     ) -> AsyncIterator[str]:
+        tool_options = {"tools": schemas} if schemas else {}
         stream = await client.chat.completions.create(
             model=model,
             messages=messages,
-            tools=schemas,
             max_tokens=4600,
             stream=True,
             stream_options={"include_usage": True},
             extra_body={"reasoning_effort": "off"},
+            **tool_options,
         )
         async with stream:
             async for chunk in stream:
