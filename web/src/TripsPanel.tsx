@@ -17,6 +17,8 @@ interface Props {
   decisionVersion: number;
   onPickMap: (tripId: string) => void;
   onAskAssistant: (tripId: string, item: TripItem, revision: number) => void;
+  onOpenSupport: (tripId: string) => void;
+  onLeaveTrip: () => void;
   loadError: string;
   onRetry: () => void;
   onPlan: () => void;
@@ -65,7 +67,7 @@ function SavedItinerary({ trip, onPlace, showError }: {
 }
 
 export function TripsPanel({
-  trips, username, requestedTrip, decisionVersion, onPickMap, onAskAssistant,
+  trips, username, requestedTrip, decisionVersion, onPickMap, onAskAssistant, onOpenSupport, onLeaveTrip,
   loadError, onRetry, onPlan, onPlace, onTripChange, showError,
 }: Props) {
   const [category, setCategory] = useState<TripStatus>("planned");
@@ -81,7 +83,7 @@ export function TripsPanel({
 
   function back() {
     if (editing) setEditing(false);
-    else { setActiveId(null); setPickedCity(undefined); }
+    else { setActiveId(null); setPickedCity(undefined); onLeaveTrip(); }
     setError("");
   }
 
@@ -127,6 +129,7 @@ export function TripsPanel({
     const status = active?.status === "planned" ? "completed" : "planned";
     if (await save({ method: "PATCH", body: JSON.stringify({ status }) })) {
       setActiveId(null);
+      onLeaveTrip();
       setCategory(status);
     }
   }
@@ -153,12 +156,17 @@ export function TripsPanel({
         </div>
         <button className="primary" type="submit" disabled={pending}><Check size={17} />{pending ? "Сохраняю…" : "Сохранить"}</button>
       </form> : active ? <>
-        {(active.role ?? "owner") === "owner" && <div className="trip-actions">
-          <button className="light-button" type="button" onClick={() => setEditing(true)} disabled={pending}><Pencil size={15} /> Изменить</button>
-          <button className="light-button" type="button" onClick={moveTrip} disabled={pending}>
-            {active.status === "planned" ? <><Check size={16} /> Завершить поездку</> : <><Undo2 size={16} /> Вернуть в планы</>}
+        <div className="trip-actions">
+          <button className="primary" type="button" onClick={() => onOpenSupport(active.id)}>
+            <MessageCircle size={17} /> Trip Supporter
           </button>
-        </div>}
+          {(active.role ?? "owner") === "owner" && <>
+            <button className="light-button" type="button" onClick={() => setEditing(true)} disabled={pending}><Pencil size={15} /> Изменить</button>
+            <button className="light-button" type="button" onClick={moveTrip} disabled={pending}>
+            {active.status === "planned" ? <><Check size={16} /> Завершить поездку</> : <><Undo2 size={16} /> Вернуть в планы</>}
+            </button>
+          </>}
+        </div>
         <TripWorkspace key={active.id} trip={active} username={username} selectedPlace={pickedCity}
           decisionVersion={decisionVersion} onPickMap={() => onPickMap(active.id)}
           onAskAssistant={(item, revision) => onAskAssistant(active.id, item, revision)}

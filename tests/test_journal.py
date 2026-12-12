@@ -1857,6 +1857,141 @@ def test_selectel_streams_tools_and_searches_only_on_demand(
     ]
 
 
+def test_trip_supporter_reads_current_plan_and_adds_to_the_same_trip(app, monkeypatch):
+    app.state.settings = replace(app.state.settings, openai_api_key="test-key")
+    contexts = []
+
+    async def generate(_tools, messages, finish, _metrics):
+        contexts.append(json.loads(messages[-1]["content"]))
+        itinerary = assistant_tools.Itinerary.model_validate(
+            {
+                "title": "План в поездку",
+                "days": [
+                    {
+                        "title": "Первый день",
+                        "stops": [
+                            {"name": "Площадь", "detail": "Прогулка", "place_id": None},
+                        ],
+                    }
+                ],
+            }
+        )
+        turn = await finish(assistant.Reply(text="План готов.", itinerary=itinerary))
+        yield assistant.event("done", turn=turn.model_dump(mode="json"))
+
+    monkeypatch.setattr(assistant, "generate", generate)
+    with TestClient(app) as owner, TestClient(app) as guest:
+        assert log_in(owner).status_code == 200
+        assert log_in(guest, "traveler", GUEST_PASSWORD).status_code == 200
+        trips = []
+        for title in ("Поездка в Стамбул", "Другая поездка"):
+            trips.append(
+                owner.post(
+                    "/api/trips",
+                    json={
+                        "title": title,
+                        "status": "planned",
+                        "start_on": "2027-01-21",
+                    },
+                ).json()["id"]
+            )
+        trip_id, other_trip = trips
+        endpoint = f"/api/trips/{trip_id}"
+        plan = endpoint + "/workspace"
+        chat_path = f"/api/assistant/conversations/trip/{trip_id}"
+        initial = owner.patch(
+            plan,
+            json={
+                "revision": 0,
+                "action": "save",
+                "item": {
+                    "kind": "flight",
+                    "title": "Утренний рейс",
+                    "origin": "Нью-Йорк",
+                    "destination": "Стамбул",
+                    "place_id": "airport:IST",
+                    "start_at": "2027-01-21T09:00:00-05:00",
+                    "detail": "Личная заметка",
+                },
+            },
+        ).json()
+        item_id = initial["items"][0]["id"]
+        owner.patch(
+            plan,
+            json={
+                "revision": 1,
+                "action": "booking",
+                "item_id": item_id,
+                "booking": {"reference": "PRIVATE-CODE"},
+            },
+        ).raise_for_status()
+        assert guest.put(chat_path).status_code == 404
+        chat = owner.put(chat_path).json()
+        assert chat["title"] == "Поездка в Стамбул"
+        assert owner.put(chat_path).json() == chat
+        assert owner.get("/api/assistant/conversations").json() == [
+            {"id": None, "title": "Основной чат"}
+        ]
+        chat_query = {"conversation_id": chat["id"]}
+        assert guest.get("/api/assistant", params=chat_query).status_code == 404
+
+        message = {"id": str(uuid4()), "message": "Что с моей поездкой?", **chat_query}
+        answer = assistant_events(owner.post("/api/assistant", json=message))[-1][
+            "turn"
+        ]
+        context = contexts[-1]["открытая_поездка"]
+        assert context["начало"] == "2027-01-21"
+        assert context["участки"][0]["title"] == "Утренний рейс"
+        assert context["участки"][0]["start_at"].endswith("-05:00")
+        assert "PRIVATE-CODE" not in str(context) and "Личная заметка" not in str(
+            context
+        )
+        addition = {"revision": 2, "action": "add_plan", "turn_id": answer["id"]}
+        assert (
+            owner.patch(
+                f"/api/trips/{other_trip}/workspace", json={**addition, "revision": 0}
+            ).status_code
+            == 404
+        )
+        updated = owner.patch(plan, json=addition).json()
+        assert [item["title"] for item in updated["items"]] == [
+            "Утренний рейс",
+            "Площадь",
+        ]
+        assert owner.patch(plan, json={**addition, "revision": 3}).json() == updated
+        assert len(owner.get("/api/trips").json()) == 2
+
+        owner.post(
+            "/api/assistant", json={**message, "id": str(uuid4())}
+        ).raise_for_status()
+        assert [
+            item["title"] for item in contexts[-1]["открытая_поездка"]["участки"]
+        ] == [
+            "Утренний рейс",
+            "Площадь",
+        ]
+        assert owner.get("/api/assistant").json()["turns"] == []
+
+        owner.put(
+            endpoint + "/members", json={"username": "traveler", "role": "viewer"}
+        ).raise_for_status()
+        guest_chat = guest.put(chat_path).json()
+        assert guest_chat["id"] != chat["id"]
+        assert (
+            guest.get(
+                "/api/assistant", params={"conversation_id": guest_chat["id"]}
+            ).json()["turns"]
+            == []
+        )
+        owner.delete(endpoint + "/members/traveler").raise_for_status()
+        assert (
+            guest.get(
+                "/api/assistant", params={"conversation_id": guest_chat["id"]}
+            ).status_code
+            == 404
+        )
+
+
 def test_conversations_keep_context_and_history_separate(app, monkeypatch):
     app.state.settings = replace(app.state.settings, selectel_api_key="fake")
     monkeypatch.setattr(assistant, "HISTORY_LIMIT", 1)

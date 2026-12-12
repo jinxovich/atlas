@@ -15,11 +15,19 @@ from pydantic import (
 )
 from sqlalchemy import and_, delete, or_, select, update
 
-from .assistant_tools import RouteLeg, TransportLeg
+from .assistant_tools import Itinerary, RouteLeg, RouteOption, TransportLeg
 from .auth import CurrentAccount, token_hash
 from .db import Db
 from .entry import entry_catalog, entry_today
-from .models import Account, Place, Trip, TripDocument, TripMember
+from .models import (
+    Account,
+    AssistantConversationTurn,
+    Place,
+    Trip,
+    TripConversation,
+    TripDocument,
+    TripMember,
+)
 from .trips import saved_itinerary, saved_route
 
 router = APIRouter(prefix="/api/trips")
@@ -89,12 +97,12 @@ class Workspace(BaseModel):
 
 class PlanChange(BaseModel):
     revision: Annotated[int, Field(ge=0)]
-    action: Literal["save", "booking", "up", "down", "remove", "replace"]
+    action: Literal["save", "booking", "up", "down", "remove", "replace", "add_plan"]
     item_id: UUID | None = None
     item: ItemDraft | None = None
     booking: Booking | None = None
     turn_id: UUID | None = None
-    option: Annotated[int | None, Field(ge=1, le=3)] = None
+    option: Annotated[int | None, Field(ge=0, le=3)] = None
 
 
 class MemberInput(BaseModel):
@@ -194,26 +202,19 @@ def imported_leg(leg: TransportLeg, item_id: UUID, day: date | None) -> TripItem
     )
 
 
-def trip_items(db: Db, trip: Trip) -> list[TripItem]:
-    if trip.workspace is not None:
-        return [TripItem.model_validate(item) for item in trip.workspace]
-    if not trip.assistant_turn_id:
-        return []
-    namespace = UUID(trip.id)
-    if trip.route_option:
-        route = saved_route(
-            db, trip.account_id, trip.assistant_turn_id, trip.route_option
-        )
+def import_plan(
+    plan: Itinerary | RouteOption, namespace: UUID, start_on: date | None
+) -> list[TripItem]:
+    if isinstance(plan, RouteOption):
         return [
             imported_leg(leg, schedule_id(namespace, index), None)
             for index, leg in enumerate(
-                leg for direction in route.directions for leg in direction.legs
+                leg for direction in plan.directions for leg in direction.legs
             )
         ]
-    itinerary = saved_itinerary(db, trip.account_id, trip.assistant_turn_id)
     items = []
-    for index, day in enumerate(itinerary.days):
-        date_on = trip.start_on + timedelta(days=index) if trip.start_on else None
+    for index, day in enumerate(plan.days):
+        date_on = start_on + timedelta(days=index) if start_on else None
         for stop in day.stops:
             for leg in stop.transfers:
                 items.append(
@@ -230,6 +231,40 @@ def trip_items(db: Db, trip: Trip) -> list[TripItem]:
                 )
             )
     return items
+
+
+def trip_items(db: Db, trip: Trip) -> list[TripItem]:
+    if trip.workspace is not None:
+        return [TripItem.model_validate(item) for item in trip.workspace]
+    if not trip.assistant_turn_id:
+        return []
+    if trip.route_option:
+        plan = saved_route(
+            db, trip.account_id, trip.assistant_turn_id, trip.route_option
+        )
+    else:
+        plan = saved_itinerary(db, trip.account_id, trip.assistant_turn_id)
+    return import_plan(plan, UUID(trip.id), trip.start_on)
+
+
+def new_assistant_items(
+    db: Db, trip: Trip, account_id: int, turn_id: UUID, option: int
+) -> list[TripItem]:
+    turn_ref = db.get(AssistantConversationTurn, (account_id, str(turn_id)))
+    chat_ref = db.get(TripConversation, (account_id, trip.account_id, trip.id))
+    if (
+        not turn_ref
+        or not chat_ref
+        or turn_ref.conversation_id != chat_ref.conversation_id
+    ):
+        raise HTTPException(404, "План из чата этой поездки не найден.")
+    if option:
+        plan = saved_route(db, account_id, str(turn_id), option)
+    else:
+        plan = saved_itinerary(db, account_id, str(turn_id))
+    return import_plan(
+        plan, uuid5(UUID(trip.id), f"assistant:{turn_id}:{option}"), trip.start_on
+    )
 
 
 def item_index(items: list[TripItem], item_id: UUID | None) -> int:
@@ -339,7 +374,18 @@ def change_workspace(
         raise HTTPException(409, "План уже изменился. Обнови поездку и повтори правку.")
     items = trip_items(db, trip)
     index = item_index(items, change.item_id) if change.item_id else len(items)
-    if change.action == "save" and change.item:
+    if change.action == "add_plan" and change.turn_id is not None:
+        proposed = new_assistant_items(
+            db, trip, account.id, change.turn_id, change.option or 0
+        )
+        current_ids = {item.id for item in items}
+        additions = [item for item in proposed if item.id not in current_ids]
+        if not additions:
+            return workspace_view(db, access, account, items)
+        if len(items) + len(additions) > MAX_ITEMS:
+            raise HTTPException(422, "В поездке больше нет места для новых участков.")
+        items.extend(additions)
+    elif change.action == "save" and change.item:
         if change.item.place_id and db.get(Place, change.item.place_id) is None:
             raise HTTPException(422, "Место не найдено в Атласе.")
         if index == len(items):
@@ -363,11 +409,7 @@ def change_workspace(
             items[index] = old.model_copy(update=changes)
     elif index >= len(items):
         raise HTTPException(422, "Укажи участок маршрута.")
-    elif (
-        change.action == "replace"
-        and change.turn_id is not None
-        and change.option is not None
-    ):
+    elif change.action == "replace" and change.turn_id is not None and change.option:
         option = saved_route(db, account.id, str(change.turn_id), change.option)
         if len(option.directions) != 1:
             raise HTTPException(

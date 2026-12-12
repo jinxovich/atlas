@@ -231,6 +231,25 @@ class TripMember(Base):
     role: Mapped[str] = mapped_column(String(6))
 
 
+class TripConversation(Base):
+    __tablename__ = "trip_conversations"
+    __table_args__ = (
+        ForeignKeyConstraint(["owner_id", "trip_id"], ["trips.account_id", "trips.id"]),
+        ForeignKeyConstraint(
+            ["account_id", "conversation_id"],
+            ["assistant_conversations.account_id", "assistant_conversations.id"],
+        ),
+        UniqueConstraint(
+            "account_id", "conversation_id", name="trip_conversation_chat"
+        ),
+    )
+
+    account_id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(primary_key=True)
+    trip_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(String(36))
+
+
 class TripDocument(Base):
     __tablename__ = "trip_documents"
     __table_args__ = (

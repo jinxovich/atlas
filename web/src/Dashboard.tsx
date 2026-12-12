@@ -18,7 +18,7 @@ import { kinds, PlaceIcon } from "./PlaceIcon";
 import { ProfilePanel } from "./ProfilePanel";
 import { TripsPanel } from "./TripsPanel";
 import { savedRouteKey, type Trip } from "./trip";
-import type { TripItem } from "./workspace";
+import type { TripItem, Workspace } from "./workspace";
 import { visitDraft, VisitEditor, type DraftVisit } from "./VisitEditor";
 
 const allKinds = Object.keys(kinds) as Kind[];
@@ -55,6 +55,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const [searchError, setSearchError] = useState("");
   const [draft, setDraft] = useState<DraftVisit | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantTripId, setAssistantTripId] = useState<string | null>(null);
   const [trips, setTrips] = useState<Trip[] | null>(null);
   const [tripsError, setTripsError] = useState("");
   const [tripsRefresh, setTripsRefresh] = useState(0);
@@ -285,6 +286,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     setTripMapTarget(null);
     setRequestedTrip(null);
     setReplacement(null);
+    setAssistantTripId(null);
     resetSelection();
     if (next !== view) {
       if (next === "entry") {
@@ -314,7 +316,30 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
     const route = [item.origin, item.destination || item.title].filter(Boolean).join(" → ");
     const prompt = `Сравни варианты замены участка «${route}»${date ? " на " + date : ""}. Только в одну сторону. Покажи карточки вариантов маршрута.`;
     setReplacement({ tripId, item, revision, prompt });
+    setAssistantTripId(tripId);
     setAssistantOpen(true);
+  }
+
+  function openTripSupport(id: string) {
+    setReplacement(null);
+    setAssistantTripId(id);
+    setAssistantOpen(true);
+  }
+
+  function leaveTripSupport() {
+    setReplacement(null);
+    setAssistantTripId(null);
+    setAssistantOpen(false);
+  }
+
+  async function addTripPlan(turnId: string, option: number) {
+    if (!assistantTripId) return;
+    const endpoint = `/trips/${assistantTripId}/workspace`;
+    const current = await api<Workspace>(endpoint);
+    await api<Workspace>(endpoint, { method: "PATCH", body: JSON.stringify({
+      action: "add_plan", turn_id: turnId, option, revision: current.revision,
+    }) });
+    setDecisionVersion((value) => value + 1);
   }
 
   async function applyReplacement(turnId: string, option: number) {
@@ -344,6 +369,7 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
   const savedRoutes = new Set((trips ?? []).flatMap(({ assistant_turn_id: id, route_option: option, role }) =>
     id && (!role || role === "owner") ? [savedRouteKey(id, option)] : []));
   const assistantLauncher = view === "places";
+  const assistantTrip = view === "trips" ? trips?.find(({ id }) => id === assistantTripId) : undefined;
   const countryOpen = !showFlights && selected?.kind === "country" && (view === "places" || view === "journal");
   const parentCountryId = selected?.country_id;
   const backLabel = view === "journal" ? "Журнал" : "К поиску";
@@ -403,8 +429,10 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
             showError={showError} passportCountries={passportCountries} passportError={passportError}
             onRetryPassports={() => setPassportRetry((value) => value + 1)} />
           : view === "trips" ? <TripsPanel trips={trips} username={username} requestedTrip={requestedTrip} decisionVersion={decisionVersion}
-            onPickMap={openTripMap} onAskAssistant={askReplacement} loadError={tripsError} onTripChange={tripChanged} showError={showError}
-            onPlace={showPlaceOnMap} onPlan={() => setAssistantOpen(true)} onRetry={() => setTripsRefresh((value) => value + 1)} />
+            onPickMap={openTripMap} onAskAssistant={askReplacement} onOpenSupport={openTripSupport} onLeaveTrip={leaveTripSupport}
+            loadError={tripsError} onTripChange={tripChanged} showError={showError}
+            onPlace={showPlaceOnMap} onPlan={() => { setAssistantTripId(null); setAssistantOpen(true); }}
+            onRetry={() => setTripsRefresh((value) => value + 1)} />
           : showFlights && selected ? (
             <FlightsPanel destination={selected} origin={flightOrigin} onOrigin={setFlightOrigin}
               onBack={() => { setShowFlights(false); showPanelOnMobile(); }} showError={showError} />
@@ -504,10 +532,12 @@ export default function Dashboard({ username, canManageAccounts, onExpired }: {
         <AtlasMap journal={journal} selected={selected} onPick={view === "trips" ? showPlaceOnMap : pick}
           flightSelection={showFlights} entryMode={view === "entry"} entryRules={guide?.rules} />
       </div>}
-      <AssistantPanel visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
+      <AssistantPanel key={assistantTrip?.id ?? "general"} trip={assistantTrip}
+        visible={assistantLauncher || view === "trips"} showLauncher={assistantLauncher}
         open={assistantOpen} onOpenChange={setAssistantOpen} username={username}
         selected={selected} showError={showError} onPlace={showPlaceOnMap} savedRoutes={savedRoutes} onTripChange={tripChanged}
-        replacement={replacement} onApplyReplacement={applyReplacement} />
+        replacement={replacement} onApplyReplacement={applyReplacement}
+        onAddTripPlan={assistantTrip && assistantTrip.role !== "viewer" ? addTripPlan : undefined} />
     </main>
   );
 }
