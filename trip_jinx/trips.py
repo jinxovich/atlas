@@ -4,13 +4,13 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from .assistant_tools import Itinerary, RouteOption
 from .auth import CurrentAccount
 from .db import Db
-from .models import AccountActivity, AssistantTurn, Trip
+from .models import AccountActivity, AssistantTurn, Trip, TripMember
 
 router = APIRouter(prefix="/api/trips")
 TripStatus = Literal["planned", "completed"]
@@ -40,6 +40,7 @@ class TripInfo(NewTrip):
     id: str
     assistant_turn_id: str | None
     route_option: int
+    role: Literal["owner", "editor", "viewer"] = "owner"
 
 
 class TripChanges(BaseModel):
@@ -72,13 +73,23 @@ def saved_route(db: Db, account_id: int, turn_id: str, option: int) -> RouteOpti
 
 @router.get("", response_model=list[TripInfo])
 def list_trips(db: Db, account: CurrentAccount):
-    return list(
-        db.scalars(
-            select(Trip)
-            .where(Trip.account_id == account.id)
-            .order_by(Trip.created_at.desc(), Trip.id)
+    trips = db.execute(
+        select(Trip, TripMember.role)
+        .outerjoin(
+            TripMember,
+            and_(
+                TripMember.owner_id == Trip.account_id,
+                TripMember.trip_id == Trip.id,
+                TripMember.account_id == account.id,
+            ),
         )
+        .where(or_(Trip.account_id == account.id, TripMember.account_id == account.id))
+        .order_by(Trip.created_at.desc(), Trip.id)
     )
+    return [
+        TripInfo.model_validate(trip).model_copy(update={"role": role or "owner"})
+        for trip, role in trips
+    ]
 
 
 def commit_new_trip(db: Db, trip: Trip) -> None:

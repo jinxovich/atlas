@@ -1,11 +1,21 @@
-self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+const offlineShell = "atlas-offline-shell-v1";
+const offlinePage = "/offline-trips.html";
+const offlineAssets = [offlinePage, "/offline-store.js"];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(offlineShell).then((cache) => cache.addAll(offlineAssets)).then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys
+    .filter((key) => key.startsWith("atlas-offline-shell-") && key !== offlineShell)
+    .map((key) => caches.delete(key)))).then(() => self.clients.claim()));
+});
 self.addEventListener("fetch", (event) => {
-  if (event.request.mode !== "navigate") return;
-  event.respondWith(fetch(event.request).catch(() =>
-    new Response(
-      '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Атлас путешествий</title><body style="background:#fbfaff;color:#19151f;font:16px system-ui;padding:24px"><h1>Атлас путешествий</h1><p>Подключись к сети, чтобы открыть атлас.</p></body></html>',
-      { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } },
-    )
-  ));
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  if (offlineAssets.includes(url.pathname)) {
+    event.respondWith(fetch(event.request).catch(() => caches.match(url.pathname)));
+  } else if (event.request.mode === "navigate") {
+    event.respondWith(fetch(event.request).catch(() => caches.match(offlinePage)));
+  }
 });

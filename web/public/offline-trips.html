@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Поездки без интернета · Атлас путешествий</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #24202b; background: #fbfaff; }
+    body { margin: 0 auto; max-width: 46rem; padding: 1.4rem; overflow-wrap: anywhere; }
+    a { color: #553b92; }
+    h1 { font-size: 1.6rem; } h2 { font-size: 1.28rem; } h3 { font-size: 1.05rem; }
+    section { border: 1px solid #dfd6ed; border-radius: 12px; padding: .8rem 1rem; margin-block: 1rem; background: white; }
+    article { border-top: 1px solid #dfd6ed; margin-top: .75rem; }
+    p { margin: .35rem 0; } summary, button { cursor: pointer; } button { font: inherit; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <a href="/">Атлас путешествий</a>
+  <h1>Поездки без интернета</h1>
+  <main id="trips"><p>Открываю сохранённые поездки…</p></main>
+  <script type="module">
+    import { savedTrips, removeTrip, todayItems } from "/offline-store.js";
+    const root = document.getElementById("trips");
+    const pdfUrls = new Map();
+    let renderVersion = 0;
+    function element(tag, text, parent) {
+      const node = document.createElement(tag);
+      if (text) node.textContent = text;
+      parent.append(node);
+      return node;
+    }
+    function renderItem(item, trip, parent) {
+      const article = element("article", "", parent);
+      element("h3", item.title, article);
+      const start = item.start_at?.slice(0, 16).replace("T", " ") ?? item.day;
+      const end = item.end_at?.slice(0, 16).replace("T", " ");
+      if (start || end) element("p", [start, end].filter(Boolean).join(" → "), article);
+      if (item.origin || item.destination) element("p", [item.origin, item.destination].filter(Boolean).join(" → "), article);
+      if (item.detail) element("p", item.detail, article);
+      if (item.booking?.address) {
+        element("p", item.booking.address, article);
+        const map = element("a", "Открыть в картах", article);
+        map.href = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(item.booking.address);
+        map.rel = "noreferrer";
+      }
+      if (item.booking?.reference) element("p", "Код брони " + item.booking.reference, article);
+      if (item.booking?.provider) element("p", item.booking.provider, article);
+      if (item.booking?.note) element("p", item.booking.note, article);
+      const file = trip.files.find(({ item_id }) => item_id === item.id);
+      if (file) {
+        const link = element("a", file.name, article);
+        link.download = file.name;
+        if (!pdfUrls.has(file)) pdfUrls.set(file, URL.createObjectURL(file.blob));
+        link.href = pdfUrls.get(file);
+      }
+    }
+    async function render() {
+      const version = ++renderVersion;
+      root.replaceChildren();
+      pdfUrls.forEach((url) => URL.revokeObjectURL(url));
+      pdfUrls.clear();
+      const hash = location.hash.slice(1);
+      const trips = (await savedTrips()).filter(({ id }) => !hash || id === hash);
+      if (version !== renderVersion) return;
+      if (!trips.length) {
+        element("p", "Чтобы открыть план без сети, заранее скачай его в разделе «Поездки».", root);
+      }
+      if (hash) element("a", "Все скачанные поездки", root).href = "/offline-trips.html";
+      for (const trip of trips) {
+        const section = element("section", "", root);
+        element("h2", trip.title, section);
+        element("p", "Копия от " + new Date(trip.saved_at).toLocaleString("ru"), section);
+        const today = todayItems(trip.items);
+        element("h3", "Сегодня и ближайшие планы", section);
+        if (!today.length) element("p", "Предстоящих участков нет.", section);
+        today.forEach((item) => renderItem(item, trip, section));
+        const details = element("details", "", section);
+        element("summary", "Весь маршрут", details);
+        trip.items.forEach((item) => renderItem(item, trip, details));
+        const remove = element("button", "Удалить копию с устройства", section);
+        remove.addEventListener("click", async () => {
+          if (confirm("Удалить скачанный план и билеты с этого устройства?")) {
+            try { await removeTrip(trip.id); await render(); }
+            catch { element("p", "Не удалось удалить копию.", section); }
+          }
+        });
+      }
+    }
+    const refresh = () => render().catch(() => { root.textContent = "Не удалось открыть сохранённые поездки."; });
+    if ("BroadcastChannel" in window) {
+      const channel = new BroadcastChannel("atlas-offline");
+      channel.onmessage = refresh;
+      window.addEventListener("pagehide", () => channel.close(), { once: true });
+    }
+    refresh();
+  </script>
+</body>
+</html>

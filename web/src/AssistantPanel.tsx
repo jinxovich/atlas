@@ -17,11 +17,15 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   username: string;
+  trip?: Pick<Trip, "id" | "title">;
   selected: Place | null;
   showError: (error: unknown, display: (message: string) => void) => void;
   onPlace: (id: string) => void;
   savedRoutes: ReadonlySet<string>;
   onTripChange: (trip: Trip) => void;
+  replacement: { prompt: string } | null;
+  onApplyReplacement: (turnId: string, option: number) => Promise<void>;
+  onAddTripPlan?: (turnId: string, option: number) => Promise<void>;
 }
 
 const russianDate = new Intl.DateTimeFormat("ru", {
@@ -52,22 +56,31 @@ function ReplyText({ text, citations }: Pick<Reply, "text" | "citations">) {
   </>;
 }
 
-function SaveTrip({ turnId, option = 0, title, saved, showError, onTripChange }: {
+function SaveTrip({ turnId, option = 0, title, saved, showError, onTripChange, onAddTripPlan }: {
   turnId: string;
   option?: number;
   title?: string;
   saved: boolean;
   showError: Props["showError"];
   onTripChange: Props["onTripChange"];
+  onAddTripPlan?: Props["onAddTripPlan"];
 }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [added, setAdded] = useState(false);
+  const done = onAddTripPlan ? added : saved;
+  const action = onAddTripPlan ? "Добавить в эту поездку" : "Сохранить в поездки";
   async function save() {
     setSaving(true);
     setError("");
     try {
-      const path = `/trips/from-assistant/${turnId}${option ? `?option=${option}` : ""}`;
-      onTripChange(await api<Trip>(path, { method: "PUT" }));
+      if (onAddTripPlan) {
+        await onAddTripPlan(turnId, option);
+        setAdded(true);
+      } else {
+        const path = `/trips/from-assistant/${turnId}${option ? `?option=${option}` : ""}`;
+        onTripChange(await api<Trip>(path, { method: "PUT" }));
+      }
     } catch (failure) {
       showError(failure, setError);
     } finally {
@@ -75,23 +88,27 @@ function SaveTrip({ turnId, option = 0, title, saved, showError, onTripChange }:
     }
   }
   return <div className="assistant-save">
-    {saved ? <span className="assistant-meta" role="status"><Check size={15} /> Сохранено в поездках</span> :
+    {done ? <span className="assistant-meta" role="status"><Check size={15} /> {onAddTripPlan ? "Добавлено в маршрут" : "Сохранено в поездках"}</span> :
       <button className="light-button" type="button" onClick={save} disabled={saving}
-        aria-label={title ? `Сохранить в поездки — ${title}` : undefined}>
-        {saving ? <LoaderCircle size={16} className="spin" /> : <Luggage size={16} />} Сохранить в поездки
+        aria-label={title ? `${action} — ${title}` : undefined}>
+        {saving ? <LoaderCircle size={16} className="spin" /> : <Luggage size={16} />} {action}
       </button>}
     {error && <p className="assistant-error" role="alert">{error}</p>}
   </div>;
 }
 
-function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }: {
+function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange, onApplyReplacement, onAddTripPlan }: {
   turnId: string;
   reply: Reply;
   onPlace: Props["onPlace"];
   savedRoutes: Props["savedRoutes"];
   showError: Props["showError"];
   onTripChange: Props["onTripChange"];
+  onApplyReplacement?: Props["onApplyReplacement"];
+  onAddTripPlan?: Props["onAddTripPlan"];
 }) {
+  const [applying, setApplying] = useState<number | null>(null);
+  const [applyError, setApplyError] = useState("");
   const options = reply.route_options ?? [];
   const flightCards = reply.flights.map((flight, index) => <section key={index} className="assistant-artifact">
       <h3>{flight.origin} → {flight.destination}</h3>
@@ -102,6 +119,13 @@ function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }
       </p>
       <FlightResultsPanel result={flight.results} origin={flight.origin} comparison={flight.comparison} />
   </section>);
+  async function apply(option: number) {
+    setApplying(option);
+    setApplyError("");
+    try { await onApplyReplacement?.(turnId, option); }
+    catch (failure) { showError(failure, setApplyError); }
+    finally { setApplying(null); }
+  }
   return <div className="assistant-answer">
     {reply.metrics && <AssistantMetrics metrics={reply.metrics} />}
     <ReplyText text={reply.text} citations={reply.citations} />
@@ -111,11 +135,17 @@ function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }
         {options.map((option, index) => <article key={index} className="route-option">
           <h4>{option.title}</h4>
           <RouteDetails option={option} />
-          <SaveTrip turnId={turnId} option={index + 1} title={option.title}
+          {onApplyReplacement && option.directions.length === 1 ? <div className="assistant-save">
+            <button type="button" className="light-button" disabled={applying !== null}
+              onClick={() => void apply(index + 1)}>
+              {applying === index + 1 ? "Обновляю поездку…" : "Заменить участок"}
+            </button>
+          </div> : <SaveTrip turnId={turnId} option={index + 1} title={option.title}
             saved={savedRoutes.has(savedRouteKey(turnId, index + 1))}
-            showError={showError} onTripChange={onTripChange} />
+            showError={showError} onTripChange={onTripChange} onAddTripPlan={onAddTripPlan} />}
         </article>)}
       </div>
+      {applyError && <p className="assistant-error" role="alert">{applyError}</p>}
     </section>}
     {options.length > 0 && flightCards.length > 0 ? <details className="assistant-artifact route-flight-cards">
       <summary>Предложения перелётов</summary>
@@ -125,7 +155,7 @@ function Answer({ turnId, reply, onPlace, savedRoutes, showError, onTripChange }
       <h3>{reply.itinerary.title}</h3>
       <ItineraryDays itinerary={reply.itinerary} turnId={turnId} onPlace={onPlace} />
       <SaveTrip turnId={turnId} saved={savedRoutes.has(savedRouteKey(turnId))}
-        showError={showError} onTripChange={onTripChange} />
+        showError={showError} onTripChange={onTripChange} onAddTripPlan={onAddTripPlan} />
     </section>}
   </div>;
 }
@@ -201,10 +231,14 @@ function ContextCitySearch({ places, onAdd, onClose, showError }: {
   </div>;
 }
 
-export function AssistantPanel({ visible, showLauncher, open, onOpenChange, username, selected, showError, onPlace, savedRoutes, onTripChange }: Props) {
+export function AssistantPanel({
+  visible, showLauncher, open, onOpenChange, username, trip, selected, showError, onPlace, savedRoutes,
+  onTripChange, replacement, onApplyReplacement, onAddTripPlan,
+}: Props) {
   const storageKey = `trip-jinx:chat:${username}`;
+  const tripId = trip?.id;
   const [chats, setChats] = useState<Conversation[] | null>(null);
-  const [chatId, setChatId] = useState<string | null>(() => storedChat(storageKey));
+  const [chatId, setChatId] = useState<string | null>(() => tripId ? null : storedChat(storageKey));
   const [chatError, setChatError] = useState("");
   const [chatRefresh, setChatRefresh] = useState(0);
   const [creating, setCreating] = useState(false);
@@ -215,6 +249,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [message, setMessage] = useState("");
+  const [replacementAnswer, setReplacementAnswer] = useState<{ id: string; request: NonNullable<Props["replacement"]> } | null>(null);
   const [contexts, setContexts] = useState(new Map<string | null, Place[]>());
   const [contextSearchOpen, setContextSearchOpen] = useState(false);
   const [pending, setPending] = useState<{ text: string; places: Place[]; startedAt: number } | null>(null);
@@ -223,7 +258,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const [draftReply, setDraftReply] = useState("");
   const [present, setPresent] = useState(false);
   const [compact, setCompact] = useState(() => window.matchMedia(compactAssistant).matches);
-  const [historyOpen, setHistoryOpen] = useState(!compact);
+  const [historyOpen, setHistoryOpen] = useState(!compact && !tripId);
   const launcher = useRef<HTMLButtonElement>(null);
   const historyToggle = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -244,6 +279,12 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   const knownChat = chats?.some(({ id }) => id === chatId) ?? false;
   const expanded = open && visible;
 
+  useEffect(() => {
+    if (!replacement) return;
+    setMessage((current) => current.trim() ? current.trim() + "\n\n" + replacement.prompt : replacement.prompt);
+    setReplacementAnswer(null);
+  }, [replacement]);
+
   function updateContext(next: Place[]) {
     setContexts((current) => new Map(current).set(chatId, next));
   }
@@ -262,11 +303,11 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     const media = window.matchMedia(compactAssistant);
     function resize() {
       setCompact(media.matches);
-      setHistoryOpen(!media.matches);
+      setHistoryOpen(!media.matches && !tripId);
     }
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
-  }, []);
+  }, [tripId]);
 
   useLayoutEffect(() => {
     if (expanded && compact && historyOpen) sidebar.current?.focus({ preventScroll: true });
@@ -278,15 +319,20 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     const version = ++chatVersion.current;
     const current = () => !controller.signal.aborted && chatVersion.current === version;
     setChatError("");
-    api<Conversation[]>("/assistant/conversations", { signal: controller.signal }).then((result) => {
+    const request = tripId
+      ? api<Conversation>(`/assistant/conversations/trip/${tripId}`, {
+        method: "PUT", signal: controller.signal,
+      }).then((chat) => [chat])
+      : api<Conversation[]>("/assistant/conversations", { signal: controller.signal });
+    request.then((result) => {
       if (!current()) return;
       setChats(result);
-      setChatId((id) => result.some((chat) => chat.id === id) ? id : null);
+      setChatId((id) => result.some((chat) => chat.id === id) ? id : tripId ? result[0]?.id ?? null : null);
     }).catch((failure) => {
       if (current()) showError(failure, setChatError);
     });
     return () => controller.abort();
-  }, [open, visible, chatRefresh, showError]);
+  }, [open, visible, chatRefresh, showError, tripId]);
 
   useEffect(() => {
     if (!open || !visible || !knownChat || active.current) return;
@@ -307,10 +353,10 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   }, []);
 
   useEffect(() => {
-    if (!knownChat) return;
+    if (!knownChat || tripId) return;
     try { window.localStorage.setItem(storageKey, chatId ?? ""); }
     catch { /* The active chat is still available in this tab. */ }
-  }, [knownChat, chatId, storageKey]);
+  }, [knownChat, chatId, storageKey, tripId]);
 
   useEffect(() => {
     if (open && log.current && follow.current) log.current.scrollTop = log.current.scrollHeight;
@@ -439,6 +485,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
       ? previous
       : { id: crypto.randomUUID(), message: text, place_ids: placeIds, conversation_id: chatId };
     attempt.current = outgoing;
+    if (replacement) setReplacementAnswer({ id: outgoing.id, request: replacement });
     const controller = new AbortController();
     active.current = controller;
     ++loadVersion.current;
@@ -503,7 +550,7 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
   </button>}
 
   {(expanded || present) && <section className={expanded ? "assistant-panel" : "assistant-panel assistant-panel-closing"}
-    aria-label="Trip Supporter" data-history-open={historyOpen} inert={!expanded} onAnimationEnd={(event) => {
+    aria-label="Trip Supporter" data-history-open={historyOpen} data-trip={Boolean(trip)} inert={!expanded} onAnimationEnd={(event) => {
       if (!expanded && event.target === event.currentTarget) setPresent(false);
     }} onKeyDown={(event) => {
     if (event.key === "Escape") {
@@ -512,17 +559,20 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
     }
   }}>
     <header className="assistant-header">
-      <button className="icon-button assistant-history-toggle" type="button" ref={historyToggle}
+      {!trip && <button className="icon-button assistant-history-toggle" type="button" ref={historyToggle}
         aria-label={historyOpen ? "Скрыть историю чатов" : "Показать историю чатов"}
         aria-controls="assistant-history" aria-expanded={historyOpen}
-        onClick={() => historyOpen ? hideHistory() : setHistoryOpen(true)}><PanelLeft size={18} /></button>
-      <h2>Trip Supporter</h2>
+        onClick={() => historyOpen ? hideHistory() : setHistoryOpen(true)}><PanelLeft size={18} /></button>}
+      <div className="assistant-heading">
+        <h2>Trip Supporter</h2>
+        {trip && <p className="assistant-meta">{trip.title}</p>}
+      </div>
       <button className="icon-button" aria-label="Свернуть Trip Supporter" type="button" onClick={close}>
         <ArrowDown size={18} />
       </button>
     </header>
     <div className="assistant-body">
-      <nav className="assistant-history" id="assistant-history" aria-label="Сохранённые чаты"
+      {!trip && <nav className="assistant-history" id="assistant-history" aria-label="Сохранённые чаты"
         ref={sidebar} tabIndex={-1} inert={!historyOpen}>
         <button className="secondary assistant-new-chat" type="button" onClick={createChat} disabled={!chats || Boolean(pending) || creating}>
           {creating ? <LoaderCircle size={16} className="spin" /> : <Plus size={16} />} Новый чат
@@ -539,8 +589,8 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
             </li>)}
           </ul>}
         </div>
-      </nav>
-      {compact && <button className="assistant-history-scrim" type="button" tabIndex={-1}
+      </nav>}
+      {!trip && compact && <button className="assistant-history-scrim" type="button" tabIndex={-1}
         aria-label="Закрыть историю чатов" inert={!historyOpen} onClick={hideHistory} />}
       <div className="assistant-thread" inert={compact && historyOpen}>
         <div className="assistant-log" role="log" aria-label="Сообщения" ref={log} onScroll={(event) => {
@@ -557,11 +607,12 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
             Для работы чата нужно подключить модель.
           </p>}
           {history?.enabled && !history.turns.length && !pending && <div>
-            <p className="assistant-info">Расскажи, куда хочешь поехать и что тебе интересно.</p>
+            <p className="assistant-info">{trip ? "Спроси про расписание, пересадки или план этой поездки."
+              : "Расскажи, куда хочешь поехать и что тебе интересно."}</p>
             {!message.trim() && <button className="light-button" type="button" onClick={() => {
-              setMessage("Сравни способы добраться из ");
+              setMessage(trip ? "Проверь стыковки и скажи, что нужно уточнить перед поездкой." : "Сравни способы добраться из ");
               input.current?.focus();
-            }}>Сравнить способы добраться</button>}
+            }}>{trip ? "Проверить стыковки" : "Сравнить способы добраться"}</button>}
           </div>}
           {history?.has_older && <div className="assistant-older">
             <button type="button" className="light-button" onClick={loadOlder} disabled={olderLoading || Boolean(pending)}>
@@ -572,7 +623,10 @@ export function AssistantPanel({ visible, showLauncher, open, onOpenChange, user
           {history?.turns.map((turn) => <article key={turn.id} className="assistant-turn">
             <UserMessage text={turn.message} places={turn.places ?? (turn.place ? [turn.place] : [])} />
             <Answer turnId={turn.id} reply={turn.reply} onPlace={showOnMap} savedRoutes={savedRoutes}
-              showError={showError} onTripChange={onTripChange} />
+              showError={showError} onTripChange={onTripChange}
+              onAddTripPlan={onAddTripPlan}
+              onApplyReplacement={replacementAnswer?.id === turn.id && replacementAnswer.request === replacement
+                ? onApplyReplacement : undefined} />
           </article>)}
           {pending && <div className="assistant-turn">
             <UserMessage text={pending.text} places={pending.places} />

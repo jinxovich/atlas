@@ -11,6 +11,7 @@ export interface Trip extends TripDetails {
   status: TripStatus;
   assistant_turn_id: string | null;
   route_option?: number;
+  role?: "owner" | "editor" | "viewer";
 }
 
 export function savedRouteKey(turnId: string, option = 0) {
