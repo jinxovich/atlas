@@ -5,6 +5,7 @@ umask 077
 [[ $EUID -eq 0 ]] || { echo "Run as root" >&2; exit 2; }
 domain=${1:?Pass the deployment hostname}
 [[ $domain =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || exit 2
+docker info >/dev/null
 read -r deploy_key
 [[ $deploy_key =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+$ ]] || { echo "Expected an Ed25519 public key" >&2; exit 2; }
 
@@ -24,12 +25,8 @@ chown trip_jinx:trip_jinx "$root/.ssh/authorized_keys"
 chmod 0600 "$root/.ssh/authorized_keys"
 
 install -d -m 0755 "$lib" /var/www/trip-jinx-acme
-install -m 0755 "$source_dir/receive.sh" "$lib/receive"
 install -m 0755 "$source_dir/backup.sh" "$lib/backup"
-install -m 0644 "$source_dir/"*.service "$source_dir/trip-jinx-backup.timer" /etc/systemd/system/
-printf 'trip_jinx ALL=(root) NOPASSWD: /usr/bin/systemctl restart trip-jinx.service\n' > "$source_dir/sudoers"
-visudo -cf "$source_dir/sudoers"
-install -m 0440 "$source_dir/sudoers" /etc/sudoers.d/trip-jinx
+install -m 0644 "$source_dir/trip-jinx-backup.service" "$source_dir/trip-jinx-backup.timer" /etc/systemd/system/
 
 if ! runuser -u postgres -- psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='trip_jinx'" | grep -qx 1; then
     runuser -u postgres -- createuser --no-createdb --no-createrole --no-superuser trip_jinx
@@ -58,7 +55,6 @@ if [[ ! -e $root/runtime.env ]]; then
 fi
 
 systemctl daemon-reload
-systemctl enable trip-jinx.service
 systemctl enable --now trip-jinx-backup.timer
 
 nginx_config=/etc/nginx/conf.d/trip-jinx.conf
@@ -70,3 +66,4 @@ if [[ ! -e $nginx_config ]]; then
     fi
     systemctl reload nginx
 fi
+bash "$source_dir/bootstrap-docker.sh" "$domain"
