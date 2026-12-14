@@ -81,7 +81,7 @@ jobs:
           image="trip-jinx:$GITHUB_SHA"
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
           docker run --rm --network none --read-only "$image" python -c \
-            'from pathlib import Path; from trip_jinx.main import app; assert all(Path(path).is_file() for path in ("web/dist/index.html", "data/geography/places.jsonl.gz")); assert any(route.path == "/api/health" for route in app.routes)'
+            'from pathlib import Path; from trip_jinx.main import app; assets=Path("web/dist/assets"); assert all(Path(path).is_file() for path in ("web/dist/index.html", "data/geography/places.jsonl.gz")); assert all(next(assets.glob(pattern)).open("rb").read(1) for pattern in ("*.js", "*.css")); assert any(route.path == "/api/health" for route in app.routes)'
           docker save "$image" | gzip -1 > "$RUNNER_TEMP/trip-jinx-image.tar.gz"
       - name: Deploy on VPS
         env:

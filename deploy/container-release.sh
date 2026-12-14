@@ -103,7 +103,35 @@ wait_until_healthy() {
 }
 wait_until_healthy "http://127.0.0.1:$port/api/health"
 test "$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/journal")" = 401
-curl -fsS --max-time 3 "http://127.0.0.1:$port/" >/dev/null
+python3 - "$port" <<'PY'
+from html.parser import HTMLParser
+import sys
+from urllib.request import urlopen
+
+class Assets(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.refs = {}
+
+    def handle_starttag(self, tag, pairs):
+        attrs = dict(pairs)
+        if tag == "script" and attrs.get("src", "").startswith("/assets/"):
+            self.refs[attrs["src"]] = {"application/javascript", "text/javascript"}
+        if tag == "link" and attrs.get("rel") == "stylesheet" and attrs.get("href", "").startswith("/assets/"):
+            self.refs[attrs["href"]] = {"text/css"}
+
+origin = "http://127.0.0.1:" + sys.argv[1]
+assets = Assets()
+with urlopen(origin + "/", timeout=5) as page:
+    assets.feed(page.read().decode())
+types = set().union(*assets.refs.values())
+if not {"text/css", "text/javascript"} <= types:
+    raise SystemExit("Missing JavaScript or stylesheet references")
+for path, expected in assets.refs.items():
+    with urlopen(origin + path, timeout=8) as resource:
+        if resource.headers.get_content_type() not in expected or not resource.read(1):
+            raise SystemExit(f"Could not serve {path}")
+PY
 
 printf 'upstream trip_jinx_atlas {\n    server 127.0.0.1:%s;\n}\n' "$port" > "$upstream.next"
 switched=true
