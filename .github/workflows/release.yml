@@ -39,6 +39,7 @@ jobs:
         run: |
           uv run --no-sync ruff check .
           uv run --no-sync ruff format --check trip_jinx scripts migrations tests
+          for script in deploy/*.sh; do bash -n "$script"; done
       - name: Test journal
         run: uv run --no-sync pytest -q
       - name: Check PostgreSQL migrations
@@ -73,12 +74,15 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-      - name: Assemble release
+      - name: Build and package Docker image
         run: |
+          set -euo pipefail
           uv run --no-sync python -m scripts.prepare_geography
-          tar -czf "$RUNNER_TEMP/trip-jinx.tar.gz" \
-            .python-version pyproject.toml uv.lock alembic.ini migrations trip_jinx \
-            data/geography web/dist
+          image="trip-jinx:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$image" .
+          docker run --rm --network none --read-only "$image" python -c \
+            'from pathlib import Path; from trip_jinx.main import app; assert all(Path(path).is_file() for path in ("web/dist/index.html", "data/geography/places.jsonl.gz")); assert any(route.path == "/api/health" for route in app.routes)'
+          docker save "$image" | gzip -1 > "$RUNNER_TEMP/trip-jinx-image.tar.gz"
       - name: Deploy on VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -97,7 +101,7 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-            "trip_jinx@$VPS_HOST" "$GITHUB_SHA" < "$RUNNER_TEMP/trip-jinx.tar.gz"
+            "trip_jinx@$VPS_HOST" "docker:$GITHUB_SHA" < "$RUNNER_TEMP/trip-jinx-image.tar.gz"
           curl --fail --silent --show-error --retry 4 "$PUBLIC_ORIGIN/api/health" \
             | python3 -c 'import json, sys; result=json.load(sys.stdin); assert result == {"status":"ok","catalog":True}; print("Public health check passed")'
           test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PUBLIC_ORIGIN/api/journal")" = 401
